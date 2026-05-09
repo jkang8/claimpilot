@@ -235,12 +235,22 @@ def _run_browser_cua_iteration(
             trace_row_offset = 0
 
         login_prefilled = False
+        playwright_portal_validation: list[str] = []
         if entry_url and plu and plp and playwright_seed_login:
             seeder = getattr(port, "try_playwright_seed_login", None)
             if callable(seeder):
-                login_prefilled = bool(
-                    seeder(plu, plp, emit, enabled=playwright_seed_login)
+                seed_out: dict[str, Any] | bool | None = seeder(
+                    plu, plp, emit, enabled=playwright_seed_login
                 )
+                if isinstance(seed_out, dict):
+                    login_prefilled = bool(seed_out.get("ok"))
+                    playwright_portal_validation = [
+                        str(x).strip()
+                        for x in (seed_out.get("validation_messages") or [])
+                        if str(x).strip()
+                    ]
+                else:
+                    login_prefilled = bool(seed_out)
                 touched["playwright_seed_login"] = "ok" if login_prefilled else "failed_or_skipped"
                 seed_ts = timeline.peek_ts()
                 seed_trace = trace_action_row(
@@ -249,7 +259,10 @@ def _run_browser_cua_iteration(
                     goal="Playwright DOM seed (username/password)",
                     action="playwright_fill",
                     target_ref=json.dumps(
-                        {"ok": login_prefilled},
+                        {
+                            "ok": login_prefilled,
+                            "validation_messages": playwright_portal_validation[:8],
+                        },
                         separators=(",", ":"),
                     ),
                     duration_ms=1,
@@ -260,11 +273,37 @@ def _run_browser_cua_iteration(
                 timeline.advance(1, gap_ms=40)
                 trace_row_offset += 1
 
+        mfa_dom = getattr(port, "detect_benefitscal_email_mfa", None)
+        if callable(mfa_dom) and mfa_dom():
+            emit("mfa: BenefitsCal email verification gate detected (DOM, pre-model)")
+            mfa_trace = trace_action_row(
+                step_id=trace_row_offset + 1,
+                ts_iso=timeline.peek_ts(),
+                goal="BenefitsCal email MFA — pause for operator code",
+                action="mfa_pause",
+                target_ref="input#securityQ",
+                duration_ms=1,
+                triggers_fired=[],
+            )
+            trace_events.append(mfa_trace)
+            emit_trace_live(mfa_trace)
+            timeline.advance(1, gap_ms=40)
+            return finish(
+                step_count=0,
+                stopped_because="mfa_email_code_required",
+                fields_touched=touched.copy(),
+                questions_for_user=[
+                    "BenefitsCal is asking for the 6-digit email verification code (MFA).",
+                    "Paste the code in the ClaimPilot intake chat to submit it into this browser session.",
+                ],
+            )
+
         instructions = render_cua_user_text(
             brief,
             portal_login_username=portal_login_username,
             portal_login_password=portal_login_password,
             login_prefilled_by_playwright=login_prefilled,
+            playwright_portal_validation=playwright_portal_validation or None,
         )
 
         ts = time.monotonic()
@@ -378,20 +417,45 @@ def _run_browser_cua_iteration(
             emit_trace_live(act_trace)
             timeline.advance(dur_act)
 
-            if action_type == "type":
-                snippet = getattr(action, "text", "")
-                touched[f"type_step_{steps}"] = _redact_typed_text_for_run_result(
-                    snippet,
-                    login_user=portal_login_username,
-                    login_pass=portal_login_password,
-                )
-
             if stop:
                 return finish(
                     step_count=steps,
                     stopped_because=stop,
                     fields_touched=touched.copy(),
                     questions_for_user=[],
+                )
+
+            mfa_dom = getattr(port, "detect_benefitscal_email_mfa", None)
+            if callable(mfa_dom) and mfa_dom():
+                emit("mfa: BenefitsCal email verification gate detected (DOM)")
+                mfa_trace = trace_action_row(
+                    step_id=row_step_id + 1,
+                    ts_iso=timeline.peek_ts(),
+                    goal="BenefitsCal email MFA — pause for operator code",
+                    action="mfa_pause",
+                    target_ref="input#securityQ",
+                    duration_ms=1,
+                    triggers_fired=[],
+                )
+                trace_events.append(mfa_trace)
+                emit_trace_live(mfa_trace)
+                timeline.advance(1, gap_ms=40)
+                return finish(
+                    step_count=steps,
+                    stopped_because="mfa_email_code_required",
+                    fields_touched=touched.copy(),
+                    questions_for_user=[
+                        "BenefitsCal is asking for the 6-digit email verification code (MFA).",
+                        "Paste the code in the ClaimPilot intake chat to submit it into this browser session.",
+                    ],
+                )
+
+            if action_type == "type":
+                snippet = getattr(action, "text", "")
+                touched[f"type_step_{steps}"] = _redact_typed_text_for_run_result(
+                    snippet,
+                    login_user=portal_login_username,
+                    login_pass=portal_login_password,
                 )
 
             port.pause_after_step(1.0)

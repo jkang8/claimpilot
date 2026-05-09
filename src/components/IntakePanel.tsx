@@ -1,6 +1,14 @@
 import { Bot, EyeOff } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import type { AgentBrief, ChatMessage } from "../types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  WORKFLOW_STEPS,
+  deriveWorkflowPhase,
+  mfaChatPrompt,
+  operatorInputChatPrompt,
+  workflowStepStatuses,
+  type WorkflowStepStatus,
+} from "../workflowModel";
+import type { AgentBrief, ChatMessage, RunResult } from "../types";
 
 // ─── Playback constants ───────────────────────────────────────────────────────
 const WORD_MS = 28;
@@ -27,7 +35,6 @@ function useChatPlayback(
   const [streamText, setStreamText] = useState<string | null>(null);
   const [briefVisible, setBriefVisible] = useState(false);
 
-  // Always-fresh references so async loops don't capture stale values
   const chatRef = useRef(chat);
   chatRef.current = chat;
   const onConfirmRef = useRef(onConfirm);
@@ -37,7 +44,6 @@ function useChatPlayback(
   const playingRef = useRef(false);
   const mountedRef = useRef(true);
   const initialBatchRef = useRef(-1);
-  // Fire onConfirm once — when first user message appears after an assistant message
   const seenAssistantRef = useRef(false);
   const confirmedRef = useRef(false);
 
@@ -69,7 +75,6 @@ function useChatPlayback(
             if (!mountedRef.current) return;
             setVisible((p) => [...p, msg]);
             processedRef.current++;
-            // Reveal browser when first user message appears after an assistant reply
             if (seenAssistantRef.current && !confirmedRef.current) {
               confirmedRef.current = true;
               onConfirmRef.current?.();
@@ -118,27 +123,80 @@ function useChatPlayback(
 interface Props {
   chat: ChatMessage[];
   briefs: AgentBrief[];
-  onSend: (text: string) => void;
+  run: RunResult;
+  dryRun: boolean;
+  runLoading: boolean;
+  bootstrapLoading: boolean;
+  onChatSend?: (text: string) => void | Promise<void>;
+  chatSending?: boolean;
   onConfirm?: () => void;
-  disabled?: boolean;
 }
 
-export default function IntakePanel({ chat, briefs, onSend, onConfirm, disabled = false }: Props) {
-  const pb = useChatPlayback(chat, onConfirm);
+export default function IntakePanel({
+  chat,
+  briefs,
+  run,
+  dryRun,
+  runLoading,
+  bootstrapLoading,
+  onChatSend,
+  chatSending = false,
+  onConfirm,
+}: Props) {
   const scrollEndRef = useRef<HTMLDivElement>(null);
 
-  // Show thinking during playback animation OR while API is running (user message last)
+  const ctx = useMemo(
+    () => ({ dryRun, runLoading, bootstrapLoading }),
+    [dryRun, runLoading, bootstrapLoading],
+  );
+  const phase = useMemo(() => deriveWorkflowPhase(run, ctx), [run, ctx]);
+  const stepStatuses = useMemo(() => workflowStepStatuses(run, ctx), [run, ctx]);
+
+  // Merge workflow-injected messages (MFA prompts etc.) into the chat stream
+  const mergedChat = useMemo(() => {
+    const extra: ChatMessage[] = [];
+    const ts = new Date().toISOString();
+    if (phase === "two_factor_required") {
+      extra.push({
+        id: "wf-assist-mfa",
+        role: "assistant",
+        content: mfaChatPrompt(run.questions_for_user),
+        ts,
+      });
+    } else if (phase === "needs_operator_input") {
+      extra.push({
+        id: "wf-assist-input",
+        role: "assistant",
+        content: operatorInputChatPrompt(run.questions_for_user),
+        ts,
+      });
+    }
+    return [...chat, ...extra];
+  }, [chat, phase, run.questions_for_user]);
+
+  // Pass mergedChat so workflow messages also animate through the playback
+  const pb = useChatPlayback(mergedChat, onConfirm);
+
   const lastIsUser = pb.visibleMessages.at(-1)?.role === "user";
-  const showThinking = pb.thinking || (disabled && lastIsUser && pb.streamText === null);
+  const showThinking =
+    pb.thinking || ((runLoading || chatSending) && lastIsUser && pb.streamText === null);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [pb.visibleMessages.length, pb.thinking, pb.briefVisible]);
 
+  const composerDisabled = bootstrapLoading || chatSending || runLoading;
+  const placeholder = runLoading
+    ? "Agent is running…"
+    : phase === "two_factor_required"
+      ? "Paste the 6-digit email code…"
+      : "Ask a follow-up or answer questions above…";
+
   return (
     <aside className="flex min-h-0 flex-col border-r border-[var(--glass-1-border)] bg-white/20 dark:bg-slate-950/20">
-      <SectionHeader title="Intake" subtitle="Conversation → brief" />
+      <SectionHeader title="Intake" subtitle="Conversation → brief" phase={phase} />
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+        <WorkflowStrip statuses={stepStatuses} />
         <ChatWithBrief
           visibleMessages={pb.visibleMessages}
           streamText={pb.streamText}
@@ -148,8 +206,40 @@ export default function IntakePanel({ chat, briefs, onSend, onConfirm, disabled 
         />
         <div ref={scrollEndRef} />
       </div>
-      <Composer onSend={onSend} disabled={disabled} />
+      <Composer onSend={onChatSend} disabled={composerDisabled} placeholder={placeholder} />
     </aside>
+  );
+}
+
+// ─── Workflow strip ───────────────────────────────────────────────────────────
+function WorkflowStrip({ statuses }: { statuses: WorkflowStepStatus[] }) {
+  return (
+    <div className="glass-2 rounded-lg border border-[var(--glass-1-border)] px-2.5 py-2">
+      <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+        Run workflow
+      </div>
+      <ol className="mt-1.5 list-none space-y-0.5">
+        {WORKFLOW_STEPS.map((step, i) => {
+          const st = statuses[i];
+          const mark = st === "done" ? "✓" : st === "current" ? "●" : "○";
+          const rowCls =
+            st === "done"
+              ? "text-emerald-700 dark:text-emerald-400"
+              : st === "current"
+                ? "text-slate-900 dark:text-slate-100"
+                : "text-slate-400 dark:text-slate-500";
+          return (
+            <li key={step.id} className={`flex gap-1.5 text-[10px] leading-snug ${rowCls}`}>
+              <span className="w-3 shrink-0 font-mono text-[9px] opacity-90">{mark}</span>
+              <span>
+                <span className="font-medium">{step.title}</span>
+                <span className="text-slate-500 dark:text-slate-500"> — {step.blurb}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }
 
@@ -179,12 +269,10 @@ function ChatWithBrief({
       {visibleMessages.map((m, i) => (
         <div key={m.id}>
           {m.role === "user" ? (
-            // User messages fade in (they appear fresh each time)
             <FadeIn>
               <UserBubble message={m} />
             </FadeIn>
           ) : (
-            // Assistant messages arrive via streaming — no extra fade needed
             <AssistantBubble message={m} />
           )}
           {i === lastAssistantIdx && briefVisible && (
@@ -197,14 +285,12 @@ function ChatWithBrief({
         </div>
       ))}
 
-      {/* Streaming: same position / CSS as AssistantBubble, adds blinking cursor */}
       {streamText !== null && (
         <FadeIn key="stream-bubble">
           <StreamingBubble content={streamText} />
         </FadeIn>
       )}
 
-      {/* Thinking dots: only shown when not yet streaming */}
       {thinking && streamText === null && (
         <FadeIn key="thinking-bubble">
           <ThinkingBubble />
@@ -294,17 +380,29 @@ function FadeIn({ children }: { children: React.ReactNode }) {
 }
 
 // ─── Section header ───────────────────────────────────────────────────────────
-function SectionHeader({ title, subtitle }: { title: string; subtitle: string }) {
+function SectionHeader({
+  title,
+  subtitle,
+  phase,
+}: {
+  title: string;
+  subtitle: string;
+  phase: string;
+}) {
   return (
-    <div className="flex items-baseline justify-between border-b border-[var(--glass-1-border)] px-3 py-2.5">
-      <h2 className="text-[13px] font-semibold">{title}</h2>
-      <span className="text-[10px] text-slate-500 dark:text-slate-500">{subtitle}</span>
+    <div className="border-b border-[var(--glass-1-border)] px-3 py-2.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="text-[13px] font-semibold">{title}</h2>
+        <span className="shrink-0 text-[10px] text-slate-500 dark:text-slate-500">{subtitle}</span>
+      </div>
+      <div className="mt-1 font-mono text-[9px] text-slate-500 dark:text-slate-500">
+        phase · {phase}
+      </div>
     </div>
   );
 }
 
 // ─── Brief card ───────────────────────────────────────────────────────────────
-
 const CONSTRAINT_BASE = 340;
 const CONSTRAINT_STEP = 140;
 
@@ -327,12 +425,11 @@ function BriefCard({ briefs }: { briefs: AgentBrief[] }) {
                 className={[
                   "relative px-3 py-2 text-[11px] font-medium transition-colors",
                   activeIdx === i
-                    ? "text-[var(--cp-accent)] dark:text-[var(--cp-accent)]"
+                    ? "text-[var(--cp-accent)]"
                     : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200",
                 ].join(" ")}
               >
                 {b.program.display_name}
-                {/* gradient underline on active tab */}
                 {activeIdx === i && (
                   <span className="cp-gradient absolute bottom-0 left-0 right-0 h-[2px] rounded-full" />
                 )}
@@ -343,7 +440,6 @@ function BriefCard({ briefs }: { briefs: AgentBrief[] }) {
             </span>
           </>
         ) : (
-          /* Single-brief: classic header */
           <>
             <div className="flex flex-1 items-center gap-1.5 px-3 py-2">
               <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300">
@@ -424,8 +520,6 @@ function BriefCard({ briefs }: { briefs: AgentBrief[] }) {
   );
 }
 
-// Staggered reveal for sections inside BriefCard.
-// Uses a delay before triggering the CSS transition so sections cascade top-to-bottom.
 function BriefSection({ children, delay }: { children: React.ReactNode; delay: number }) {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
@@ -464,22 +558,30 @@ function RedactionBar() {
 }
 
 // ─── Composer ─────────────────────────────────────────────────────────────────
-function Composer({ onSend, disabled }: { onSend: (text: string) => void; disabled: boolean }) {
-  const [text, setText] = useState("");
+function Composer({
+  onSend,
+  disabled,
+  placeholder,
+}: {
+  onSend?: (text: string) => void | Promise<void>;
+  disabled?: boolean;
+  placeholder: string;
+}) {
+  const [draft, setDraft] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const submit = () => {
-    const trimmed = text.trim();
-    if (!trimmed || disabled) return;
-    onSend(trimmed);
-    setText("");
+  const submit = useCallback(async () => {
+    const t = draft.trim();
+    if (!t || !onSend || disabled) return;
+    setDraft("");
+    await onSend(t);
     textareaRef.current?.focus();
-  };
+  }, [draft, disabled, onSend]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      submit();
+      void submit();
     }
   };
 
@@ -489,19 +591,17 @@ function Composer({ onSend, disabled }: { onSend: (text: string) => void; disabl
         <textarea
           ref={textareaRef}
           rows={1}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={
-            disabled ? "Agent is running…" : "Ask a follow-up or answer questions above…"
-          }
+          placeholder={placeholder}
           disabled={disabled}
           className="flex-1 resize-none bg-transparent text-[12px] text-slate-900 placeholder:text-slate-400 focus:outline-none disabled:opacity-50 dark:text-slate-100 dark:placeholder:text-slate-600"
         />
         <button
           type="button"
-          onClick={submit}
-          disabled={disabled || !text.trim()}
+          onClick={() => void submit()}
+          disabled={disabled || !onSend || !draft.trim()}
           className="cp-gradient-tint rounded-md px-2.5 py-1 text-[11px] font-medium text-slate-800 disabled:opacity-40 dark:text-slate-100"
         >
           {disabled ? "…" : "Send"}

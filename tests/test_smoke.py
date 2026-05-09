@@ -53,7 +53,20 @@ def test_render_cua_includes_optional_benefitscal_login() -> None:
     assert "demo_user" in text
     assert "demo_pass" in text
     assert "BenefitsCal" in text
-    assert "login form" in text.lower()
+    low = text.lower()
+    assert "submit" in low and "username" in low
+
+
+def test_render_cua_includes_portal_validation_when_passed() -> None:
+    p = ROOT / "fixtures" / "oakland_snap.json"
+    persona = load_persona_fixture(p)
+    brief = build_agent_brief(persona)
+    text = render_cua_user_text(
+        brief,
+        playwright_portal_validation=["Username is required."],
+    )
+    assert "Portal validation" in text
+    assert "Username is required." in text
 
 
 def test_render_cua_includes_constraints() -> None:
@@ -65,11 +78,12 @@ def test_render_cua_includes_constraints() -> None:
     low = text.lower()
     assert "benefitcal.com" in low or "benefitscal.com" in low
     assert "computer_use on every turn" in text.lower()
+    assert "Workflow (execute in this order)" in text
     assert "Hard constraints" in text
     assert "SNAP" in text
     assert "terminate" in text.lower()
     assert "sign-in screen" in text.lower()
-    assert "username field" in text.lower()
+    assert "email field" in text.lower()
     assert "point_and_type" in text.lower()
     assert "verification" in text.lower()
 

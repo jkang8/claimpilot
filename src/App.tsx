@@ -1,16 +1,16 @@
 import { Moon, Sun } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchRunEnvelope, streamRunEnvelope } from "./api/dashboard";
+import { fetchRunEnvelope, postSessionMfa, streamRunEnvelope } from "./api/dashboard";
 import IntakePanel from "./components/IntakePanel";
 import RunPanel from "./components/RunPanel";
 import { mockBriefs, mockChat, skeletonRunResult } from "./mockData";
 import type { AgentBrief, ChatMessage, RunResult, StoppedReason } from "./types";
+import { deriveWorkflowPhase } from "./workflowModel";
 
 type Theme = "light" | "dark";
 
 const DEFAULT_FIXTURE = "oakland_snap";
 
-// Stop reasons that generate no chat message (silent/internal states).
 const SILENT_REASONS: StoppedReason[] = [
   "dry_run_preview",
   "simulated_browser",
@@ -48,15 +48,19 @@ function buildRunStopMessage(run: RunResult): string | null {
         "Reply below and I'll pick up from here.",
       ].join("\n");
     case "budget_exhausted":
-      return withQuestions([
-        `I hit the step limit (${step_count} steps) before finishing — some fields may still be empty.`,
-        stopped_detail ? `\n${stopped_detail}` : "",
-      ].filter(Boolean));
+      return withQuestions(
+        [
+          `I hit the step limit (${step_count} steps) before finishing — some fields may still be empty.`,
+          stopped_detail ? `\n${stopped_detail}` : "",
+        ].filter(Boolean),
+      );
     case "constraint_block":
-      return withQuestions([
-        "I stopped because a hard constraint was triggered.",
-        stopped_detail ? `\n${stopped_detail}` : "",
-      ].filter(Boolean));
+      return withQuestions(
+        [
+          "I stopped because a hard constraint was triggered.",
+          stopped_detail ? `\n${stopped_detail}` : "",
+        ].filter(Boolean),
+      );
     case "error":
       return [
         "Something went wrong during the run.",
@@ -79,7 +83,6 @@ export default function App() {
 
   const [briefs, setBriefs] = useState<AgentBrief[]>(mockBriefs);
   const [run, setRun] = useState<RunResult>(skeletonRunResult);
-  const [chatHistory, setChatHistory] = useState<ChatMessage[]>(mockChat);
   const [browserRevealed, setBrowserRevealed] = useState(false);
   const [fixture] = useState(DEFAULT_FIXTURE);
   const [portalUrl] = useState<string | null>(null);
@@ -87,10 +90,11 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [bootstrapLoading, setBootstrapLoading] = useState(true);
   const [runLoading, setRunLoading] = useState(false);
+  const [chat, setChat] = useState<ChatMessage[]>(() => [...mockChat]);
+  const [chatSending, setChatSending] = useState(false);
 
   const fetchGenRef = useRef(0);
   const abortRunRef = useRef<AbortController | null>(null);
-  /** Tracks which run_id's questions have already been pushed to chat. */
   const surfacedRunRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -119,18 +123,16 @@ export default function App() {
           max_steps: 10,
         });
         if (cancelled || myGen !== fetchGenRef.current) return;
-        setBriefs([env.brief]);
+        // Don't update briefs during bootstrap dry-run — keep mockBriefs for the tab UI
         setRun(env.run);
-        setChatHistory(mockChat);
-        surfacedRunRef.current = null;
+        setChat([...mockChat]);
         setLoadError(null);
       } catch (e) {
         if (!cancelled && myGen === fetchGenRef.current) {
           setLoadError(e instanceof Error ? e.message : "Could not reach ClaimPilot API");
           setBriefs(mockBriefs);
           setRun(skeletonRunResult);
-          setChatHistory(mockChat);
-          surfacedRunRef.current = null;
+          setChat([...mockChat]);
         }
       } finally {
         if (!cancelled) setBootstrapLoading(false);
@@ -147,7 +149,7 @@ export default function App() {
     const body = buildRunStopMessage(run);
     if (!body) return;
     surfacedRunRef.current = run.run_id;
-    setChatHistory((prev) => [
+    setChat((prev) => [
       ...prev,
       {
         id: `agent_stop_${run.run_id}`,
@@ -159,57 +161,46 @@ export default function App() {
   }, [run]);
 
   const fireRun = useCallback(
-    async (
-      overrides: { user_answers?: Record<string, string> } = {},
-    ) => {
+    async (overrides: { user_answers?: Record<string, string> } = {}) => {
       const myGen = ++fetchGenRef.current;
       abortRunRef.current?.abort();
       const ac = new AbortController();
       abortRunRef.current = ac;
       setRunLoading(true);
 
-      const isDry = false;
-
       try {
-        const entryUrlLive = isDry
-          ? null
-          : (() => {
-              const u = portalUrl?.trim();
-              if (u && /^https?:\/\//i.test(u)) return u;
-              return null;
-            })();
+        const entryUrlLive = (() => {
+          const u = portalUrl?.trim();
+          if (u && /^https?:\/\//i.test(u)) return u;
+          return null;
+        })();
 
         const body = {
           fixture,
           portal_url: portalUrl,
-          dry_run: isDry,
+          dry_run: false,
           max_steps: 10,
           entry_url: entryUrlLive,
           user_answers: overrides.user_answers,
         };
 
-        let env;
-        if (isDry) {
-          env = await fetchRunEnvelope(body);
-        } else {
-          env = await streamRunEnvelope(body, {
-            signal: ac.signal,
-            onStart: (snap) => {
-              if (myGen !== fetchGenRef.current) return;
-              setBriefs([snap.brief]);
-              setRun(snap.run);
-              setLoadError(null);
-            },
-            onSession: (snap) => {
-              if (myGen !== fetchGenRef.current) return;
-              setRun(snap.run);
-            },
-            onTrace: (snap) => {
-              if (myGen !== fetchGenRef.current) return;
-              setRun(snap.run);
-            },
-          });
-        }
+        const env = await streamRunEnvelope(body, {
+          signal: ac.signal,
+          onStart: (snap) => {
+            if (myGen !== fetchGenRef.current) return;
+            setBriefs([snap.brief]);
+            setRun(snap.run);
+            setLoadError(null);
+          },
+          onSession: (snap) => {
+            if (myGen !== fetchGenRef.current) return;
+            setRun(snap.run);
+          },
+          onTrace: (snap) => {
+            if (myGen !== fetchGenRef.current) return;
+            setRun(snap.run);
+          },
+        });
 
         if (myGen !== fetchGenRef.current) return;
         setBriefs([env.brief]);
@@ -231,21 +222,96 @@ export default function App() {
 
   const handleConfirm = useCallback(() => setBrowserRevealed(true), []);
 
-  const handleSend = useCallback(
-    (text: string) => {
+  const handleChatSend = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
       setBrowserRevealed(true);
-      setChatHistory((prev) => [
-        ...prev,
-        {
-          id: `user_${Date.now()}`,
-          role: "user" as const,
-          content: text,
-          ts: new Date().toISOString(),
-        },
-      ]);
-      void fireRun({ user_answers: { user_reply: text } });
+      const userMsg: ChatMessage = {
+        id: `chat_u_${Date.now().toString(36)}`,
+        role: "user",
+        content: trimmed,
+        ts: new Date().toISOString(),
+      };
+      setChat((c) => [...c, userMsg]);
+
+      const phase = deriveWorkflowPhase(run, {
+        dryRun: false,
+        runLoading,
+        bootstrapLoading,
+      });
+
+      if (phase !== "two_factor_required") {
+        void fireRun({ user_answers: { user_reply: trimmed } });
+        return;
+      }
+
+      const sid = run.session.session_id?.trim();
+      if (!sid) {
+        setChat((c) => [
+          ...c,
+          {
+            id: `chat_a_${Date.now().toString(36)}`,
+            role: "assistant",
+            content: "No live browser session id is available yet — open a live run first.",
+            ts: new Date().toISOString(),
+          },
+        ]);
+        return;
+      }
+
+      const digits = trimmed.replace(/\D/g, "");
+      if (digits.length < 6) {
+        setChat((c) => [
+          ...c,
+          {
+            id: `chat_a_${Date.now().toString(36)}`,
+            role: "assistant",
+            content: "Paste at least 6 digits from your verification email.",
+            ts: new Date().toISOString(),
+          },
+        ]);
+        return;
+      }
+
+      setChatSending(true);
+      try {
+        const res = await postSessionMfa(sid, digits);
+        setRun((prev) => ({
+          ...prev,
+          questions_for_user: [],
+          stopped_detail:
+            res.detail ||
+            "Verification code submitted. Check the live view for the next portal screen.",
+        }));
+        setChat((c) => [
+          ...c,
+          {
+            id: `chat_a_${Date.now().toString(36)}`,
+            role: "assistant",
+            content:
+              res.detail ||
+              "Code submitted in the browser. The portal should continue. The Kernel session was closed after submit.",
+            ts: new Date().toISOString(),
+          },
+        ]);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "MFA submit failed";
+        setChat((c) => [
+          ...c,
+          {
+            id: `chat_a_${Date.now().toString(36)}`,
+            role: "assistant",
+            content: msg,
+            ts: new Date().toISOString(),
+          },
+        ]);
+      } finally {
+        setChatSending(false);
+      }
     },
-    [fireRun],
+    [bootstrapLoading, fireRun, run, runLoading],
   );
 
   return (
@@ -258,11 +324,15 @@ export default function App() {
       />
       <main className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-[minmax(240px,340px)_1fr]">
         <IntakePanel
-          chat={chatHistory}
+          chat={chat}
           briefs={briefs}
-          onSend={handleSend}
+          run={run}
+          dryRun={false}
+          runLoading={runLoading}
+          bootstrapLoading={bootstrapLoading}
+          onChatSend={handleChatSend}
+          chatSending={chatSending}
           onConfirm={handleConfirm}
-          disabled={runLoading}
         />
         <RunPanel
           result={run}
@@ -287,17 +357,16 @@ interface HeaderProps {
 
 function Header({ session, theme, onToggleTheme, apiStale }: HeaderProps) {
   return (
-    <header className="flex items-center justify-between border-b border-[var(--glass-1-border)] px-4 py-2.5 glass-1" style={{ borderRadius: 0 }}>
+    <header
+      className="flex items-center justify-between border-b border-[var(--glass-1-border)] px-4 py-2.5 glass-1"
+      style={{ borderRadius: 0 }}
+    >
       <div className="flex items-center gap-2.5">
         <div className="cp-gradient flex h-6 w-6 items-center justify-center rounded-md shadow-sm">
-          <span className="text-xs font-semibold text-white">
-            C
-          </span>
+          <span className="text-xs font-semibold text-white">C</span>
         </div>
         <div className="leading-tight">
-          <div className="text-[13px] font-semibold tracking-tight">
-            ClaimPilot
-          </div>
+          <div className="text-[13px] font-semibold tracking-tight">ClaimPilot</div>
           <div className="text-[10px] text-slate-500 dark:text-slate-400">
             AI-assisted navigation of government benefit portals · for demo
           </div>
@@ -320,13 +389,7 @@ function Header({ session, theme, onToggleTheme, apiStale }: HeaderProps) {
   );
 }
 
-function ThemeToggle({
-  theme,
-  onToggle,
-}: {
-  theme: Theme;
-  onToggle: () => void;
-}) {
+function ThemeToggle({ theme, onToggle }: { theme: Theme; onToggle: () => void }) {
   return (
     <button
       type="button"

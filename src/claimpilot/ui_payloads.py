@@ -25,6 +25,8 @@ UiStoppedReason = Literal[
 
 def normalize_stopped(rr: RunResult) -> UiStoppedReason:
     s = rr.stopped_because
+    if s == "mfa_email_code_required":
+        return "needs_user_input"
     if s == "run_streaming":
         return "streaming_live"
     if s == "dry_run_preview":
@@ -51,6 +53,11 @@ def stopped_detail(rr: RunResult) -> str:
         return (
             "Live run started — trace updates stream in as browser steps complete "
             "(long waits on Northstar have no intermediate rows)."
+        )
+    if rr.stopped_because == "mfa_email_code_required":
+        return (
+            "BenefitsCal email verification (MFA) detected. "
+            "Paste the 6-digit code from your email into the intake chat to submit it in the live browser."
         )
     if rr.stopped_because == "dry_run_preview":
         return (
