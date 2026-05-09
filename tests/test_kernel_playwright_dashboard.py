@@ -20,6 +20,15 @@ def test_dashboard_typescript_handles_finish_your_application_continue() -> None
     assert "continue apply for benefits flow" in src.lower()
 
 
+def test_dashboard_typescript_supports_skip_goto_and_bounce_detection() -> None:
+    src_skip = benefitscal_dashboard_apply_typescript(skip_goto_fallback=True)
+    assert "SKIP_GOTO_FALLBACK" in src_skip and "true" in src_skip
+    src_full = benefitscal_dashboard_apply_typescript(skip_goto_fallback=False)
+    assert "SKIP_GOTO_FALLBACK" in src_full and "false" in src_full
+    assert "goto_rejected_back_to_dashboard" in src_full
+    assert "skip_goto_still_on_dashboard" in src_full
+
+
 def test_dashboard_typescript_mentions_apply_link_and_dashboard_heuristics() -> None:
     src = benefitscal_dashboard_apply_typescript()
     # Card-scoped click target.
@@ -58,3 +67,19 @@ def test_dashboard_typescript_polls_for_render_and_handles_already_in_apply() ->
     assert "already_in_apply" in src
     # Goto fallback retries with a second waitUntil strategy if the first hangs.
     assert "domcontentloaded" in src and "'load'" in src
+
+
+def test_dashboard_typescript_treats_logged_in_home_path_as_dashboard_shell() -> None:
+    """BenefitsCal often serves the welcome + todo cards at ``/``, not only ``/Dashboard``."""
+    src = benefitscal_dashboard_apply_typescript()
+    assert "pathnameNorm" in src
+    assert "stillOnDashboardOrHomeUrl" in src
+    assert "p === '/'" in src
+
+
+def test_dashboard_typescript_skips_handoff_when_apply_intro_dom_visible() -> None:
+    """Avoid goto/click when Helpful Tips / overview mount nodes are visible (CUA runs every step)."""
+    src = benefitscal_dashboard_apply_typescript()
+    assert "#helpful_header" in src
+    assert "#beginBtn" in src
+    assert "isVisible" in src

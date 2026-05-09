@@ -85,7 +85,7 @@ export function deriveWorkflowPhase(
 
   const stopped = run.stopped_because;
 
-  /** Same Kernel browser session after intake MFA submit — must not start a new run from chat. */
+  /** Same Kernel browser after MFA — resume via Run browser (not chat-only). */
   if (stopped === "post_mfa_continue") return "post_mfa_handoff";
 
   if (questionsSuggestMfa(run.questions_for_user) && run.questions_for_user.length > 0) {

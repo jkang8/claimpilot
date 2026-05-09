@@ -21,5 +21,7 @@ def test_terms_typescript_polls_post_mfa_for_terms_or_dashboard() -> None:
     assert "snapshot" in src
     # Polls for either Terms or Dashboard before deciding skipped/accepted.
     assert "DASHBOARD_TITLE" in src and "DASHBOARD_URL" in src
+    # Logged-in home is often ``/`` with Welcome h1 — same as dashboard gate heuristics.
+    assert "looksLoggedInHome" in src
     # After accept, waits for the dashboard route to actually settle.
     assert src.count("Date.now()") >= 2

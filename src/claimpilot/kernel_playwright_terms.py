@@ -28,6 +28,20 @@ const DASHBOARD_TITLE = /dashboard\s*\|\s*benefitscal/i;
 const DASHBOARD_URL = /\/dashboard(\/|$|\?)/i;
 const APPLY_URL = /\/ApplyForBenefits\//i;
 
+function pathnameNorm(u) {
+  try {
+    return new URL(u).pathname.replace(/\/+$/, '') || '/';
+  } catch (_) {
+    return '';
+  }
+}
+function looksLoggedInHome(snap) {
+  return (
+    pathnameNorm(snap.url) === '/' &&
+    /^\s*welcome,\s+\S/i.test(String(snap.h1 || '').trim())
+  );
+}
+
 async function snapshot() {
   let title = '';
   try { title = await page.title(); } catch (_) {}
@@ -50,6 +64,7 @@ const t0 = Date.now();
 while (Date.now() - t0 < 12000) {
   if (TERMS_TITLE.test(snap.title) || TERMS_H1.test(snap.h1)) break;
   if (DASHBOARD_TITLE.test(snap.title) || DASHBOARD_URL.test(snap.url)) break;
+  if (looksLoggedInHome(snap)) break;
   if (APPLY_URL.test(snap.url)) break;
   await page.waitForTimeout(500);
   snap = await snapshot();
@@ -83,6 +98,7 @@ const t1 = Date.now();
 while (Date.now() - t1 < 10000) {
   const s = await snapshot();
   if (DASHBOARD_TITLE.test(s.title) || DASHBOARD_URL.test(s.url)) break;
+  if (looksLoggedInHome(s)) break;
   if (APPLY_URL.test(s.url)) break;
   await page.waitForTimeout(400);
 }

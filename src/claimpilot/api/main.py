@@ -23,6 +23,9 @@ from claimpilot.cua_loop import run_browser_cua_loop
 from claimpilot.personas import load_persona_fixture
 from claimpilot.simulate_cua import simulated_demo_run
 from claimpilot.kernel_mfa_hold import peek_held
+from claimpilot.kernel_playwright_apply_interstitial import (
+    run_playwright_apply_flow_interstitial,
+)
 from claimpilot.kernel_playwright_dashboard import (
     APPLY_FOR_BENEFITS_URL,
     run_playwright_apply_for_benefits_from_dashboard,
@@ -96,6 +99,13 @@ class RunRequest(BriefRequest):
     dry_run: bool = Field(True, description="If true, build brief without starting Lightcone.")
     user_answers: dict[str, str] | None = Field(
         None, description="User replies from a prior paused run, folded into the next brief."
+    )
+    resume_kernel_session_id: str | None = Field(
+        None,
+        description=(
+            "Kernel browser session id while the session is held after MFA — resumes Northstar "
+            "without calling browsers.create (same live view)."
+        ),
     )
 
 
@@ -242,6 +252,7 @@ def post_run(body: RunRequest) -> dict[str, Any]:
         brief,
         entry_url_override=body.entry_url,
         max_steps=body.max_steps,
+        resume_kernel_session_id=(body.resume_kernel_session_id or "").strip() or None,
         **kernel_browser_run_kwargs(settings),
         **cua_portal_credentials_kwargs(settings),
     )
@@ -295,12 +306,39 @@ def post_session_mfa(body: SessionMfaRequest) -> dict[str, Any]:
         playwright_execute=held.kernel.browsers.playwright.execute,
         browser_id=held.browser_id,
     )
+    interstitial_out = run_playwright_apply_flow_interstitial(
+        playwright_execute=held.kernel.browsers.playwright.execute,
+        browser_id=held.browser_id,
+    )
 
     # Keep the held entry + Kernel browser alive after MFA so a follow-up resume
     # endpoint can pick the session back up on the apply page (Northstar continues
     # from there). The Kernel browser will eventually expire via ``timeout_seconds``.
     apply_landed = bool(dashboard_out.get("navigated"))
     final_url = str(dashboard_out.get("final_url") or "")
+    dash_via = str(dashboard_out.get("via") or "")
+    interstitial_actions = interstitial_out.get("actions") or []
+    interstitial_touched = bool(interstitial_actions)
+    resume_hint = (
+        " The app will resume Northstar on this live session automatically; you can also "
+        "click **Run browser** if needed."
+    )
+    if apply_landed:
+        detail = (
+            f"Verification code submitted; portal driven toward apply flow ({final_url or 'see live view'})."
+            + resume_hint
+        )
+    elif interstitial_touched:
+        detail = (
+            "Verification code submitted; apply intro screens were advanced in the live view."
+            + resume_hint
+        )
+    else:
+        detail = (
+            "Verification code submitted. Check the live view for Terms or your BenefitsCal home."
+            + (f" (dashboard gate: {dash_via})" if dash_via else "")
+            + resume_hint
+        )
     return {
         "ok": True,
         "step": out.get("step"),
@@ -318,11 +356,12 @@ def post_session_mfa(body: SessionMfaRequest) -> dict[str, Any]:
             "via": dashboard_out.get("via"),
             "final_url": final_url,
         },
-        "detail": (
-            f"Verification code submitted; portal driven to {final_url or 'application flow'}."
-            if apply_landed
-            else "Verification code submitted; portal should continue (e.g. dashboard)."
-        ),
+        "apply_interstitial": {
+            "skipped": bool(interstitial_out.get("skipped")),
+            "actions": interstitial_actions,
+            "final_url": str(interstitial_out.get("final_url") or ""),
+        },
+        "detail": detail,
     }
 
 
@@ -410,6 +449,7 @@ async def post_run_stream(body: RunRequest) -> StreamingResponse:
                     brief,
                     entry_url_override=body.entry_url,
                     max_steps=body.max_steps,
+                    resume_kernel_session_id=(body.resume_kernel_session_id or "").strip() or None,
                     trace_sink=sink,
                     session_sink=session_ready,
                     **kernel_browser_run_kwargs(settings),

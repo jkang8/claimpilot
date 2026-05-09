@@ -138,6 +138,39 @@ def _try_kernel_benefitscal_terms_gate(port: object, emit: Callable[[str], None]
             emit(f"terms: BenefitsCal accept attempt failed: {err}")
 
 
+def _try_kernel_benefitscal_apply_interstitial_gate(port: object, emit: Callable[[str], None]) -> None:
+    """Kernel-only: BenefitsCal apply overview **BEGIN** + Helpful Tips bottom **Next**."""
+
+    fn = getattr(port, "try_apply_flow_interstitial", None)
+    if not callable(fn):
+        return
+    out = fn()
+    if not isinstance(out, dict):
+        return
+    if not out.get("ok"):
+        err = str(out.get("err", ""))[:220]
+        if err:
+            emit(f"apply_flow: Playwright gate error: {err}")
+        return
+    for row in out.get("actions") or []:
+        if not isinstance(row, dict):
+            continue
+        via = str(row.get("via") or "")
+        err = str(row.get("err") or "").strip()
+        if via == "overview_begin":
+            emit(
+                "apply_flow: BenefitsCal BEGIN clicked (Application Process Overview)"
+                + (f" — {err[:180]}" if err else "")
+            )
+        elif via == "helpful_next":
+            emit(
+                "apply_flow: BenefitsCal bottom Next clicked (Helpful Tips)"
+                + (f" — {err[:180]}" if err else "")
+            )
+        elif err:
+            emit(f"apply_flow: {via!r} — {err[:180]}")
+
+
 def _try_kernel_benefitscal_dashboard_gate(port: object, emit: Callable[[str], None]) -> None:
     """Kernel-only: from the post-login dashboard, drive into the Apply for Benefits flow.
 
@@ -155,6 +188,19 @@ def _try_kernel_benefitscal_dashboard_gate(port: object, emit: Callable[[str], N
         return
     via = str(out.get("via") or "")
     final_url = str(out.get("final_url") or "")[:200]
+    if via == "goto_rejected_back_to_dashboard":
+        emit(
+            "dashboard: BenefitsCal /ApplyForBenefits deep link returned to Dashboard "
+            "(portal expects todo-card entry). Further ABHLT gotos skipped this session; "
+            f"use CONTINUE or Start a new application — {final_url}"
+        )
+        return
+    if via == "skip_goto_still_on_dashboard":
+        emit(
+            "dashboard: BenefitsCal on Dashboard (ABHLT goto disabled after bounce); "
+            "retrying card clicks only"
+        )
+        return
     if out.get("navigated"):
         if via == "already_in_apply":
             emit(f"dashboard: BenefitsCal already in apply flow ({final_url})")
@@ -163,6 +209,10 @@ def _try_kernel_benefitscal_dashboard_gate(port: object, emit: Callable[[str], N
                 "dashboard: BenefitsCal click did not navigate — forced goto into "
                 f"Apply for Benefits flow ({final_url})"
             )
+        elif via == "goto_fallback_other":
+            emit(f"dashboard: BenefitsCal goto left Dashboard ({final_url})")
+        elif via == "already_off_dashboard_apply":
+            emit(f"dashboard: BenefitsCal already off Dashboard / in apply ({final_url})")
         elif via == "continue_apply":
             emit(
                 "dashboard: BenefitsCal CONTINUE (Finish Your Application) navigated "
@@ -182,6 +232,41 @@ def _try_kernel_benefitscal_dashboard_gate(port: object, emit: Callable[[str], N
             emit(f"dashboard: BenefitsCal apply attempt failed: {err}")
 
 
+def _kernel_benefitscal_mfa_probe(
+    port: object,
+    emit: Callable[[str], None],
+    *,
+    poll_for_seconds: float = 0.0,
+    poll_interval_seconds: float = 0.2,
+) -> bool:
+    """True when the Kernel Playwright hook sees BenefitsCal email MFA (``#securityQ``).
+
+    With ``poll_for_seconds`` > 0, retries until the SPA finishes painting — otherwise a
+    single probe can miss MFA and the loop falls through to the first Northstar call, which
+    often sits tens of seconds in ``responses.create``.
+    """
+
+    mfa_dom = getattr(port, "detect_benefitscal_email_mfa", None)
+    if not callable(mfa_dom):
+        return False
+    deadline = time.monotonic() + max(0.0, poll_for_seconds)
+    announced = False
+    while True:
+        if mfa_dom():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        if poll_for_seconds <= 0:
+            return False
+        if not announced:
+            emit(
+                "mfa: waiting briefly for BenefitsCal email verification screen to render "
+                f"(up to {poll_for_seconds:.0f}s before Northstar)…"
+            )
+            announced = True
+        time.sleep(poll_interval_seconds)
+
+
 def _run_browser_cua_iteration(
     client: Lightcone,
     *,
@@ -197,6 +282,7 @@ def _run_browser_cua_iteration(
     portal_login_username: str | None = None,
     portal_login_password: str | None = None,
     playwright_seed_login: bool = True,
+    skip_entry_navigation: bool = False,
 ) -> RunResult:
     vw, vh = viewport
     blocked = normalize_fragments(brief.blocked_url_fragments)
@@ -264,43 +350,46 @@ def _run_browser_cua_iteration(
             session_sink(port.session_id, dict(port.session_endpoints_snapshot()))
 
         entry_url: str | None = None
-        if entry_url_override:
-            entry_url = entry_url_override
-        elif brief.goal_entry_url is not None:
-            entry_url = str(brief.goal_entry_url)
+        trace_row_offset = 0
+        if not skip_entry_navigation:
+            if entry_url_override:
+                entry_url = entry_url_override
+            elif brief.goal_entry_url is not None:
+                entry_url = str(brief.goal_entry_url)
 
-        if entry_url:
-            bad, matched = url_matches_blocked_fragments(entry_url, blocked)
-            if bad:
-                return finish(
-                    step_count=0,
-                    stopped_because=f"blocked_entry_url_frag:{matched}",
-                    fields_touched={},
-                    questions_for_user=[
-                        "Entry URL matches a submit-risk fragment — choose a safer landing URL."
-                    ],
-                    eps=port.session_endpoints_snapshot(),
+            if entry_url:
+                bad, matched = url_matches_blocked_fragments(entry_url, blocked)
+                if bad:
+                    return finish(
+                        step_count=0,
+                        stopped_because=f"blocked_entry_url_frag:{matched}",
+                        fields_touched={},
+                        questions_for_user=[
+                            "Entry URL matches a submit-risk fragment — choose a safer landing URL."
+                        ],
+                        eps=port.session_endpoints_snapshot(),
+                    )
+                emit(f"navigate entry {entry_url!r}")
+                tn0 = time.monotonic()
+                port.navigate(entry_url)
+                dur_nav = max(1, int((time.monotonic() - tn0) * 1000))
+                nav_ts = timeline.peek_ts()
+                nav_trace = trace_action_row(
+                    step_id=1,
+                    ts_iso=nav_ts,
+                    goal="Navigate to briefing entry URL",
+                    action="goto",
+                    target_ref=entry_url,
+                    duration_ms=dur_nav,
+                    triggers_fired=[],
                 )
-            emit(f"navigate entry {entry_url!r}")
-            tn0 = time.monotonic()
-            port.navigate(entry_url)
-            dur_nav = max(1, int((time.monotonic() - tn0) * 1000))
-            nav_ts = timeline.peek_ts()
-            nav_trace = trace_action_row(
-                step_id=1,
-                ts_iso=nav_ts,
-                goal="Navigate to briefing entry URL",
-                action="goto",
-                target_ref=entry_url,
-                duration_ms=dur_nav,
-                triggers_fired=[],
-            )
-            trace_events.append(nav_trace)
-            emit_trace_live(nav_trace)
-            timeline.advance(dur_nav)
-            trace_row_offset = 1
-        else:
-            trace_row_offset = 0
+                trace_events.append(nav_trace)
+                emit_trace_live(nav_trace)
+                timeline.advance(dur_nav)
+                trace_row_offset = 1
+
+        if skip_entry_navigation:
+            emit("resume: skipping entry navigation — continuing from current portal page")
 
         login_prefilled = False
         playwright_portal_validation: list[str] = []
@@ -341,11 +430,13 @@ def _run_browser_cua_iteration(
                 timeline.advance(1, gap_ms=40)
                 trace_row_offset += 1
 
-        _try_kernel_benefitscal_terms_gate(port, emit)
-        _try_kernel_benefitscal_dashboard_gate(port, emit)
-
-        mfa_dom = getattr(port, "detect_benefitscal_email_mfa", None)
-        if callable(mfa_dom) and mfa_dom():
+        seed_credentials_context = bool(entry_url and plu and plp and playwright_seed_login)
+        mfa_poll_pre_model = 6.0 if seed_credentials_context else 0.0
+        if _kernel_benefitscal_mfa_probe(
+            port,
+            emit,
+            poll_for_seconds=mfa_poll_pre_model,
+        ):
             emit("mfa: BenefitsCal email verification gate detected (DOM, pre-model)")
             mfa_trace = trace_action_row(
                 step_id=trace_row_offset + 1,
@@ -368,6 +459,10 @@ def _run_browser_cua_iteration(
                     "Paste the code in the ClaimPilot intake chat to submit it into this browser session.",
                 ],
             )
+
+        _try_kernel_benefitscal_terms_gate(port, emit)
+        _try_kernel_benefitscal_dashboard_gate(port, emit)
+        _try_kernel_benefitscal_apply_interstitial_gate(port, emit)
 
         instructions = render_cua_user_text(
             brief,
@@ -498,9 +593,15 @@ def _run_browser_cua_iteration(
 
             _try_kernel_benefitscal_terms_gate(port, emit)
             _try_kernel_benefitscal_dashboard_gate(port, emit)
+            _try_kernel_benefitscal_apply_interstitial_gate(port, emit)
 
-            mfa_dom = getattr(port, "detect_benefitscal_email_mfa", None)
-            if callable(mfa_dom) and mfa_dom():
+            # Brief poll only right after early actions (e.g. model clicked Sign In) so we do not
+            # add latency to every click deeper in the apply flow.
+            if _kernel_benefitscal_mfa_probe(
+                port,
+                emit,
+                poll_for_seconds=2.0 if steps <= 2 else 0.0,
+            ):
                 emit("mfa: BenefitsCal email verification gate detected (DOM)")
                 mfa_trace = trace_action_row(
                     step_id=row_step_id + 1,
@@ -1183,6 +1284,7 @@ def run_browser_cua_loop(
     portal_login_username: str | None = None,
     portal_login_password: str | None = None,
     playwright_seed_login: bool = True,
+    resume_kernel_session_id: str | None = None,
 ) -> RunResult:
     """Run CUA: Kernel browser when ``KERNEL_API_KEY`` is configured, else Lightcone hosted."""
 
@@ -1224,6 +1326,7 @@ def run_browser_cua_loop(
             portal_login_username=portal_login_username,
             portal_login_password=portal_login_password,
             playwright_seed_login=playwright_seed_login,
+            resume_kernel_session_id=(resume_kernel_session_id or "").strip() or None,
         )
 
     emit("starting Lightcone browser + CUA loop")

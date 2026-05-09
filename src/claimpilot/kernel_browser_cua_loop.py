@@ -25,7 +25,10 @@ from claimpilot.cua_loop import (
     Viewport,
     _run_browser_cua_iteration,
 )
-from claimpilot.kernel_mfa_hold import hold_browser_for_mfa
+from claimpilot.kernel_mfa_hold import hold_browser_for_mfa, pop_held
+from claimpilot.kernel_playwright_apply_interstitial import (
+    run_playwright_apply_flow_interstitial,
+)
 from claimpilot.kernel_playwright_dashboard import (
     run_playwright_apply_for_benefits_from_dashboard,
 )
@@ -271,7 +274,13 @@ def execute_kernel_action(
 
 
 class KernelBrowserPort:
-    __slots__ = ("_kernel", "_browser_id", "_endpoints", "_viewport")
+    __slots__ = (
+        "_kernel",
+        "_browser_id",
+        "_endpoints",
+        "_viewport",
+        "_benefitscal_skip_apply_goto",
+    )
 
     def __init__(
         self,
@@ -284,6 +293,7 @@ class KernelBrowserPort:
         self._browser_id = browser_id
         self._endpoints = dict(endpoints)
         self._viewport = viewport
+        self._benefitscal_skip_apply_goto = False
 
     @property
     def session_id(self) -> str | None:
@@ -381,7 +391,19 @@ class KernelBrowserPort:
         of ``/ApplyForBenefits/ABHLT``. No-ops when not on the dashboard.
         """
 
-        return run_playwright_apply_for_benefits_from_dashboard(
+        out = run_playwright_apply_for_benefits_from_dashboard(
+            playwright_execute=self._kernel.browsers.playwright.execute,
+            browser_id=self._browser_id,
+            skip_goto_fallback=self._benefitscal_skip_apply_goto,
+        )
+        if isinstance(out, dict) and out.get("via") == "goto_rejected_back_to_dashboard":
+            self._benefitscal_skip_apply_goto = True
+        return out
+
+    def try_apply_flow_interstitial(self) -> dict[str, Any]:
+        """Click BenefitsCal apply intro gates (**BEGIN**, Helpful Tips **Next**) when shown."""
+
+        return run_playwright_apply_flow_interstitial(
             playwright_execute=self._kernel.browsers.playwright.execute,
             browser_id=self._browser_id,
         )
@@ -405,6 +427,7 @@ def run_kernel_browser_cua_loop(
     portal_login_username: str | None = None,
     portal_login_password: str | None = None,
     playwright_seed_login: bool = True,
+    resume_kernel_session_id: str | None = None,
 ) -> RunResult:
     """Northstar CUA loop on a Kernel browser (same iteration as hosted Lightcone)."""
 
@@ -413,11 +436,15 @@ def run_kernel_browser_cua_loop(
 
     sid: str | None = None
     endpoints: dict[str, str] = {}
-
-    emit("starting Kernel browser + Lightcone Northstar CUA loop")
+    resume_sid = (resume_kernel_session_id or "").strip() or None
 
     kernel_client = Kernel(api_key=kernel_api_key.strip())
     rr: RunResult | None = None
+
+    if resume_sid:
+        emit(f"resuming held Kernel browser {resume_sid!r} — Northstar CUA from current page")
+    else:
+        emit("starting Kernel browser + Lightcone Northstar CUA loop")
 
     profile_name = (kernel_browser_profile or "").strip()
     browser_kwargs: dict[str, Any] = {
@@ -439,6 +466,49 @@ def run_kernel_browser_cua_loop(
         )
 
     try:
+        if resume_sid:
+            held = pop_held(resume_sid)
+            if held is None:
+                emit(f"resume: no held browser for session_id={resume_sid!r}")
+                return RunResult(
+                    step_count=0,
+                    stopped_because="needs_user_input",
+                    fields_touched={},
+                    questions_for_user=[
+                        "No held Kernel browser matches that session id — it may have expired, "
+                        "already been resumed, or the run never paused on MFA.",
+                        "Start a fresh run from the portal entry, or paste a new MFA code if the portal asks again.",
+                    ],
+                    session_id=resume_sid,
+                    session_endpoints=None,
+                    step_events=[],
+                    trace_events=[],
+                )
+            sid = held.browser_id
+            endpoints = dict(held.endpoints)
+            rvw, rvh = held.viewport
+            port = KernelBrowserPort(held.kernel, sid, endpoints, (rvw, rvh))
+            rr = _run_browser_cua_iteration(
+                client,
+                brief=brief,
+                port=port,
+                viewport=(rvw, rvh),
+                max_steps=max_steps,
+                model=model,
+                entry_url_override=entry_url_override,
+                emit=emit,
+                trace_sink=trace_sink,
+                session_sink=session_sink,
+                portal_login_username=portal_login_username,
+                portal_login_password=portal_login_password,
+                playwright_seed_login=False,
+                skip_entry_navigation=True,
+            )
+            if rr.stopped_because == "mfa_email_code_required" and sid:
+                hold_browser_for_mfa(sid, kernel_client, sid, (rvw, rvh), endpoints)
+                emit(f"mfa: holding Kernel browser {sid} until code submitted via /api/session/mfa")
+            return rr
+
         created = kernel_client.browsers.create(**browser_kwargs)
         sid = created.session_id
         endpoints = _endpoints_from_kernel_browser_create(created)
@@ -461,7 +531,7 @@ def run_kernel_browser_cua_loop(
             playwright_seed_login=playwright_seed_login,
         )
         if rr.stopped_because == "mfa_email_code_required" and sid:
-            hold_browser_for_mfa(sid, kernel_client, sid, (vw, vh))
+            hold_browser_for_mfa(sid, kernel_client, sid, (vw, vh), endpoints)
             emit(f"mfa: holding Kernel browser {sid} until code submitted via /api/session/mfa")
         return rr
 

@@ -166,7 +166,13 @@ export default function App() {
   }, [run]);
 
   const fireRun = useCallback(
-    async (overrides: { user_answers?: Record<string, string> } = {}) => {
+    async (
+      overrides: {
+        user_answers?: Record<string, string>;
+        /** When set, resume this Kernel browser without waiting for ``post_mfa_continue`` on ``run``. */
+        resume_kernel_session_id?: string | null;
+      } = {},
+    ) => {
       const myGen = ++fetchGenRef.current;
       abortRunRef.current?.abort();
       const ac = new AbortController();
@@ -180,6 +186,14 @@ export default function App() {
           return null;
         })();
 
+        const resumeKernelSessionId =
+          overrides.resume_kernel_session_id != null &&
+          overrides.resume_kernel_session_id !== ""
+            ? overrides.resume_kernel_session_id
+            : run.stopped_because === "post_mfa_continue"
+              ? run.session.session_id?.trim() || null
+              : null;
+
         const body = {
           fixture,
           portal_url: portalUrl,
@@ -187,6 +201,7 @@ export default function App() {
           max_steps: 10,
           entry_url: entryUrlLive,
           user_answers: overrides.user_answers,
+          resume_kernel_session_id: resumeKernelSessionId,
         };
 
         const env = await streamRunEnvelope(body, {
@@ -220,7 +235,7 @@ export default function App() {
         setRunLoading(false);
       }
     },
-    [fixture, portalUrl],
+    [fixture, portalUrl, run.stopped_because, run.session.session_id],
   );
 
   const handleRun = useCallback(() => fireRun(), [fireRun]);
@@ -257,8 +272,7 @@ export default function App() {
             id: `chat_a_${Date.now().toString(36)}`,
             role: "assistant",
             content:
-              "This run already submitted your MFA code into the **same** Kernel browser. " +
-              "Continue in the **live view** only. **Run browser** or sending chat here starts a **new** automation run (new session), which looks like the browser “restarting.”",
+              "MFA is done in this Kernel browser. Click **Run browser** to resume Northstar on the **same** session (same live view). Chat alone does not advance the agent.",
             ts: new Date().toISOString(),
           },
         ]);
@@ -304,13 +318,15 @@ export default function App() {
         const detail =
           res.detail ||
           "Verification code submitted. Check the live view for the next portal screen.";
+        const stoppedExtra =
+          detail.includes("Run browser") || detail.includes("resume")
+            ? ""
+            : " Same Kernel session — click Run browser to continue automation from here.";
         setRun((prev) => ({
           ...prev,
           questions_for_user: [],
           stopped_because: "post_mfa_continue",
-          stopped_detail:
-            detail +
-            " Same Kernel session — use the live view; Run browser starts over with a new session.",
+          stopped_detail: detail + stoppedExtra,
         }));
         setChat((c) => [
           ...c,
@@ -321,6 +337,7 @@ export default function App() {
             ts: new Date().toISOString(),
           },
         ]);
+        void fireRun({ resume_kernel_session_id: sid });
       } catch (e) {
         const msg = e instanceof Error ? e.message : "MFA submit failed";
         setChat((c) => [

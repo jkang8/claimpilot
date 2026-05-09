@@ -14,7 +14,7 @@ def benefitscal_email_mfa_probe_typescript() -> str:
     """Return TS that sets ``globalThis.__claimpilotMfaProbe`` to a result dict."""
 
     return r"""
-await page.waitForTimeout(400);
+await page.waitForTimeout(120);
 const input = page.locator('#securityQ');
 let inputVisible = false;
 try {
@@ -77,7 +77,21 @@ if (stillDisabled) {{
   return {{ ok: false, step: 'submit_still_disabled', err: 'SUBMIT stayed disabled after entering code' }};
 }}
 await btn.click({{ timeout: 12000 }});
-await page.waitForTimeout(2500);
+// SPA can sit on the MFA route for several seconds after SUBMIT; wait until the OTP field
+// is gone (or timeout) before the API runs Terms/Dashboard gates — avoids racing React-router.
+const tWait = Date.now();
+while (Date.now() - tWait < 14000) {{
+  let otpVisible = false;
+  try {{
+    const q = page.locator('#securityQ').first();
+    otpVisible = (await q.count()) > 0 && (await q.isVisible().catch(() => false));
+  }} catch (_) {{
+    otpVisible = false;
+  }}
+  if (!otpVisible) break;
+  await page.waitForTimeout(400);
+}}
+await page.waitForTimeout(800);
 return {{ ok: true, step: 'mfa_submitted' }};
 """
 
