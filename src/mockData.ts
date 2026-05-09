@@ -70,7 +70,7 @@ export const mockSession: KernelSession = {
   live_view_url: "",
   replay_url: "https://browser.kernel.io/replay/kbs_01HXY2B4QF.mp4",
   stealth: true,
-  timeout_seconds: 3600,
+  timeout_seconds: 7200,
   started_at: "2026-05-09T15:21:55Z",
 };
 
@@ -247,4 +247,25 @@ export const mockResult: RunResult = {
     "Portal asked for a recent pay stub — do you want to upload one now or skip?",
   ],
   trace: mockTrace,
+};
+
+/** Empty run before first API response — avoids showing ``mockTrace`` as if it were a real run. */
+export const skeletonRunResult: RunResult = {
+  run_id: "run_pending",
+  brief_id: mockBrief.brief_id,
+  session: {
+    session_id: "—",
+    cdp_ws_url: "",
+    live_view_url: "",
+    replay_url: "",
+    stealth: false,
+    timeout_seconds: 7200,
+    started_at: "1970-01-01T00:00:00Z",
+  },
+  step_count: 0,
+  stopped_because: "dry_run_preview",
+  stopped_detail: "Waiting for the ClaimPilot API — event log fills after /api/run returns.",
+  fields_touched: [],
+  questions_for_user: [],
+  trace: [],
 };

@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from claimpilot.brief import build_agent_brief, render_cua_user_text
-from claimpilot.config import Settings
+from claimpilot.config import Settings, cua_portal_credentials_kwargs
 from claimpilot.contracts import RunResult
 from claimpilot.personas import load_persona_fixture
 from claimpilot.safety import normalize_fragments, url_matches_blocked_fragments
@@ -17,7 +17,8 @@ def test_load_fixture_and_agent_brief() -> None:
     assert any("submit" in c.lower() for c in brief.hard_constraints)
     assert persona.state == "CA"
     assert brief.goal_entry_url is not None
-    assert "benefitcal" in str(brief.goal_entry_url).lower()
+    eu = str(brief.goal_entry_url).lower()
+    assert "benefitcal.com" in eu or "benefitscal.com" in eu
 
 
 def test_settings_explicit_values() -> None:
@@ -32,16 +33,45 @@ def test_settings_explicit_values() -> None:
     assert isinstance(s.tzafon_api_key, str)
 
 
+def test_cua_portal_credentials_kwargs_pair() -> None:
+    assert cua_portal_credentials_kwargs(Settings(test_username="", test_password="x")) == {}
+    assert cua_portal_credentials_kwargs(Settings(test_username="a", test_password="")) == {}
+    assert cua_portal_credentials_kwargs(
+        Settings(test_username=" u ", test_password=" p ")
+    ) == {"portal_login_username": "u", "portal_login_password": "p"}
+
+
+def test_render_cua_includes_optional_benefitscal_login() -> None:
+    p = ROOT / "fixtures" / "oakland_snap.json"
+    persona = load_persona_fixture(p)
+    brief = build_agent_brief(persona)
+    text = render_cua_user_text(
+        brief,
+        portal_login_username="demo_user",
+        portal_login_password="demo_pass",
+    )
+    assert "demo_user" in text
+    assert "demo_pass" in text
+    assert "BenefitsCal" in text
+    assert "login form" in text.lower()
+
+
 def test_render_cua_includes_constraints() -> None:
     p = ROOT / "fixtures" / "oakland_snap.json"
     persona = load_persona_fixture(p)
     brief = build_agent_brief(persona)
     text = render_cua_user_text(brief)
     assert "browser harness targets" in text.lower()
-    assert "benefitcal" in text.lower()
+    low = text.lower()
+    assert "benefitcal.com" in low or "benefitscal.com" in low
     assert "computer_use on every turn" in text.lower()
     assert "Hard constraints" in text
     assert "SNAP" in text
+    assert "terminate" in text.lower()
+    assert "sign-in screen" in text.lower()
+    assert "username field" in text.lower()
+    assert "point_and_type" in text.lower()
+    assert "verification" in text.lower()
 
 
 def test_blocked_url_fragments() -> None:

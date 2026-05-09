@@ -92,6 +92,28 @@ TraceSink = Callable[[dict[str, Any]], None] | None
 SessionSink = Callable[[str | None, dict[str, str]], None] | None
 
 
+def _redact_typed_text_for_run_result(
+    raw: str,
+    *,
+    login_user: str | None,
+    login_pass: str | None,
+) -> str:
+    """Strip portal test secrets from persisted ``fields_touched`` excerpts."""
+
+    s = raw
+    lu = (login_user or "").strip()
+    lp = (login_pass or "").strip()
+    if lp and s.strip() == lp:
+        return "[password redacted]"
+    if lu and s.strip() == lu:
+        return "[username redacted]"
+    if lp and lp in s:
+        s = s.replace(lp, "[redacted]")
+    if lu and lu in s:
+        s = s.replace(lu, "[redacted]")
+    return s[:80] + "…" if len(s) > 80 else s
+
+
 def _run_browser_cua_iteration(
     client: Lightcone,
     *,
@@ -104,10 +126,17 @@ def _run_browser_cua_iteration(
     emit: Callable[[str], None],
     trace_sink: TraceSink = None,
     session_sink: SessionSink = None,
+    portal_login_username: str | None = None,
+    portal_login_password: str | None = None,
+    playwright_seed_login: bool = True,
 ) -> RunResult:
     vw, vh = viewport
     blocked = normalize_fragments(brief.blocked_url_fragments)
-    instructions = render_cua_user_text(brief)
+    plu = (portal_login_username or "").strip()
+    plp = (portal_login_password or "").strip()
+    if plu and plp:
+        emit("portal sign-in: TEST_USERNAME and TEST_PASSWORD are included in model instructions")
+
     environment = "browser"
     tools = [_tool_spec((vw, vh), environment=environment)]
     img_detail = _responses_input_image_detail()
@@ -204,6 +233,39 @@ def _run_browser_cua_iteration(
             trace_row_offset = 1
         else:
             trace_row_offset = 0
+
+        login_prefilled = False
+        if entry_url and plu and plp and playwright_seed_login:
+            seeder = getattr(port, "try_playwright_seed_login", None)
+            if callable(seeder):
+                login_prefilled = bool(
+                    seeder(plu, plp, emit, enabled=playwright_seed_login)
+                )
+                touched["playwright_seed_login"] = "ok" if login_prefilled else "failed_or_skipped"
+                seed_ts = timeline.peek_ts()
+                seed_trace = trace_action_row(
+                    step_id=trace_row_offset + 1,
+                    ts_iso=seed_ts,
+                    goal="Playwright DOM seed (username/password)",
+                    action="playwright_fill",
+                    target_ref=json.dumps(
+                        {"ok": login_prefilled},
+                        separators=(",", ":"),
+                    ),
+                    duration_ms=1,
+                    triggers_fired=[],
+                )
+                trace_events.append(seed_trace)
+                emit_trace_live(seed_trace)
+                timeline.advance(1, gap_ms=40)
+                trace_row_offset += 1
+
+        instructions = render_cua_user_text(
+            brief,
+            portal_login_username=portal_login_username,
+            portal_login_password=portal_login_password,
+            login_prefilled_by_playwright=login_prefilled,
+        )
 
         ts = time.monotonic()
         emit(
@@ -318,8 +380,11 @@ def _run_browser_cua_iteration(
 
             if action_type == "type":
                 snippet = getattr(action, "text", "")
-                clipped = snippet[:80] + "…" if len(snippet) > 80 else snippet
-                touched[f"type_step_{steps}"] = clipped
+                touched[f"type_step_{steps}"] = _redact_typed_text_for_run_result(
+                    snippet,
+                    login_user=portal_login_username,
+                    login_pass=portal_login_password,
+                )
 
             if stop:
                 return finish(
@@ -974,6 +1039,12 @@ def run_browser_cua_loop(
     kernel_api_key: str | None = None,
     trace_sink: TraceSink = None,
     session_sink: SessionSink = None,
+    kernel_browser_profile: str | None = None,
+    kernel_profile_save_changes: bool = False,
+    kernel_browser_timeout_seconds: int = 7200,
+    portal_login_username: str | None = None,
+    portal_login_password: str | None = None,
+    playwright_seed_login: bool = True,
 ) -> RunResult:
     """Run CUA: Kernel browser when ``KERNEL_API_KEY`` is configured, else Lightcone hosted."""
 
@@ -982,6 +1053,7 @@ def run_browser_cua_loop(
     emit = emit or log.info
 
     kk = (kernel_api_key or "").strip()
+    k_profile_opt = (kernel_browser_profile or "").strip() or None
     if kk:
         try:
             from claimpilot.kernel_browser_cua_loop import run_kernel_browser_cua_loop
@@ -1008,6 +1080,12 @@ def run_browser_cua_loop(
             emit=emit,
             trace_sink=trace_sink,
             session_sink=session_sink,
+            kernel_browser_profile=k_profile_opt,
+            kernel_profile_save_changes=kernel_profile_save_changes,
+            kernel_browser_timeout_seconds=kernel_browser_timeout_seconds,
+            portal_login_username=portal_login_username,
+            portal_login_password=portal_login_password,
+            playwright_seed_login=playwright_seed_login,
         )
 
     emit("starting Lightcone browser + CUA loop")
@@ -1026,6 +1104,9 @@ def run_browser_cua_loop(
                 emit=emit,
                 trace_sink=trace_sink,
                 session_sink=session_sink,
+                portal_login_username=portal_login_username,
+                portal_login_password=portal_login_password,
+                playwright_seed_login=playwright_seed_login,
             )
     except Exception as e:  # noqa: BLE001
         log.exception("Lightcone browser session unavailable")

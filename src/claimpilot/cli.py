@@ -8,7 +8,7 @@ from pathlib import Path
 import typer
 
 from claimpilot.brief import build_agent_brief, render_cua_user_text
-from claimpilot.config import Settings
+from claimpilot.config import Settings, cua_portal_credentials_kwargs, kernel_browser_run_kwargs
 from claimpilot.cua_loop import run_browser_cua_loop
 from claimpilot.personas import load_persona_fixture
 
@@ -47,7 +47,8 @@ def render_cua(
 
     persona = load_persona_fixture(fixture_path)
     agent_brief = build_agent_brief(persona, portal_entry_url=portal_url)
-    typer.echo(render_cua_user_text(agent_brief))
+    cred = cua_portal_credentials_kwargs(Settings())
+    typer.echo(render_cua_user_text(agent_brief, **cred))
 
 
 @app.command("run-cua")
@@ -84,14 +85,15 @@ def run_cua(
     persona = load_persona_fixture(fixture_path)
     agent_brief = build_agent_brief(persona, portal_entry_url=portal_url)
 
+    settings = Settings()
+    cred = cua_portal_credentials_kwargs(settings)
+
     if dry_run:
         typer.echo("--- AgentBrief (JSON) ---")
         typer.echo(agent_brief.model_dump_json(indent=2))
         typer.echo("\n--- CUA user text ---\n")
-        typer.echo(render_cua_user_text(agent_brief))
+        typer.echo(render_cua_user_text(agent_brief, **cred))
         return
-
-    settings = Settings()
     key = settings.tzafon_api_key.strip()
     if not key:
         typer.secho("TZAFON_API_KEY missing in environment / .env", fg=typer.colors.RED, err=True)
@@ -106,7 +108,8 @@ def run_cua(
         entry_url_override=entry_url_override,
         max_steps=max_steps,
         emit=typer.echo,
-        kernel_api_key=(settings.kernel_api_key or "").strip() or None,
+        **kernel_browser_run_kwargs(settings),
+        **cred,
     )
     typer.echo(result.model_dump_json(indent=2))
 

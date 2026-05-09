@@ -12,6 +12,8 @@ def test_health_ok() -> None:
     body = r.json()
     assert body["status"] == "ok"
     assert isinstance(body.get("tzafon_configured"), bool)
+    assert isinstance(body.get("kernel_profile_configured"), bool)
+    assert isinstance(body.get("kernel_browser_timeout_seconds"), int)
 
 
 def test_list_fixtures() -> None:
