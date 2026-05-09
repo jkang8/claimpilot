@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from claimpilot.contracts import AgentBrief, PersonaFixture, RunResult
+from claimpilot.trace_build import describe_cua_action
 
 UiStoppedReason = Literal[
     "review_screen_reached",
@@ -16,13 +18,19 @@ UiStoppedReason = Literal[
     "user_canceled",
     "error",
     "dry_run_preview",
+    "simulated_browser",
+    "streaming_live",
 ]
 
 
 def normalize_stopped(rr: RunResult) -> UiStoppedReason:
     s = rr.stopped_because
+    if s == "run_streaming":
+        return "streaming_live"
     if s == "dry_run_preview":
         return "dry_run_preview"
+    if s == "simulated_demo":
+        return "simulated_browser"
     if s.startswith(("submit_gate_blocked", "blocked_entry_url_frag")):
         return "constraint_block"
     if s == "max_steps":
@@ -39,10 +47,21 @@ def normalize_stopped(rr: RunResult) -> UiStoppedReason:
 
 
 def stopped_detail(rr: RunResult) -> str:
+    if rr.stopped_because == "run_streaming":
+        return (
+            "Live run started — trace updates stream in as browser steps complete "
+            "(long waits on Northstar have no intermediate rows)."
+        )
     if rr.stopped_because == "dry_run_preview":
         return (
             "The API returned brief + mock run shape only. "
             "Uncheck “dry run” and click Run browser to start Lightcone (uses API credits)."
+        )
+    if rr.stopped_because == "simulated_demo":
+        return (
+            "Offline simulated browser (CLAIMPILOT_SIMULATE_BROWSER). "
+            "The live view iframe loads a placeholder page served by ClaimPilot API. "
+            "Set TZAFON_API_KEY to run Lightcone/KERNEL for real computer-use loops."
         )
     if rr.questions_for_user:
         base = " ".join(rr.questions_for_user[:2])[:800]
@@ -209,6 +228,7 @@ def trace_from_step_events(
         else:
             step_id = i + 1
             action = ev
+        goal, target_ref = describe_cua_action(SimpleNamespace(type=action))
         ts = base.timestamp() + i * 0.25
         dt = datetime.fromtimestamp(ts, tz=UTC).replace(microsecond=0)
         iso = dt.isoformat().replace("+00:00", "Z")
@@ -218,10 +238,10 @@ def trace_from_step_events(
                 "step_id": step_id,
                 "ts": iso,
                 "kind": "action",
-                "goal": f"Computer-use action ({action})",
+                "goal": goal,
                 "action": action,
-                "target_ref": "model-proposed action (coordinates / internal)",
-                "duration_ms": 0,
+                "target_ref": target_ref[:500],
+                "duration_ms": 1,
                 "triggers_fired": [],
             }
         )
@@ -236,7 +256,10 @@ def run_result_ui(
 ) -> dict[str, Any]:
     sid = rr.session_id or f"dry_{uuid.uuid4().hex[:12]}"
     ks = kernel_session_payload(session_id=sid, endpoints=rr.session_endpoints)
-    trace = trace_from_step_events(rr.step_events, base=datetime.now(UTC))
+    if rr.trace_events:
+        trace = list(rr.trace_events)
+    else:
+        trace = trace_from_step_events(rr.step_events, base=datetime.now(UTC))
 
     return {
         "run_id": run_id,
@@ -249,6 +272,24 @@ def run_result_ui(
         "questions_for_user": list(rr.questions_for_user),
         "trace": trace,
     }
+
+
+def run_stream_placeholder_ui(
+    *,
+    brief_id: str,
+    run_id: str,
+) -> dict[str, Any]:
+    rr = RunResult(
+        step_count=0,
+        stopped_because="run_streaming",
+        fields_touched={},
+        questions_for_user=[],
+        session_id=None,
+        session_endpoints=None,
+        step_events=[],
+        trace_events=[],
+    )
+    return run_result_ui(rr=rr, brief_id=brief_id, run_id=run_id)
 
 
 def dry_run_placeholder(

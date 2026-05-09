@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchRunEnvelope } from "./api/dashboard";
+import { fetchRunEnvelope, streamRunEnvelope } from "./api/dashboard";
 import IntakePanel from "./components/IntakePanel";
 import RunPanel from "./components/RunPanel";
 import { mockBrief, mockChat, mockResult } from "./mockData";
@@ -31,6 +31,12 @@ export default function App() {
 
   /** Dismiss stale `/api/run` replies (slow bootstrap dry-run vs faster live run). */
   const fetchGenRef = useRef(0);
+  /** Abandon in-flight streamed live runs on unmount or when superseded. */
+  const abortRunRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => abortRunRef.current?.abort();
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -74,6 +80,9 @@ export default function App() {
 
   const handleRun = useCallback(async () => {
     const myGen = ++fetchGenRef.current;
+    abortRunRef.current?.abort();
+    const ac = new AbortController();
+    abortRunRef.current = ac;
     setRunLoading(true);
     try {
       const entryUrlLive = dryRun
@@ -81,25 +90,46 @@ export default function App() {
         : (() => {
             const u = portalUrl?.trim();
             if (u && /^https?:\/\//i.test(u)) return u;
-            return "https://example.com";
+            return null;
           })();
 
-      const env = await fetchRunEnvelope({
+      const body = {
         fixture,
         portal_url: portalUrl,
         dry_run: dryRun,
         max_steps: 60,
         entry_url: entryUrlLive,
-      });
+      };
+
+      let env;
+      if (dryRun) {
+        env = await fetchRunEnvelope(body);
+      } else {
+        env = await streamRunEnvelope(body, {
+          signal: ac.signal,
+          onStart: (snap) => {
+            if (myGen !== fetchGenRef.current) return;
+            setBrief(snap.brief);
+            setRun(snap.run);
+            setLoadError(null);
+          },
+          onTrace: (snap) => {
+            if (myGen !== fetchGenRef.current) return;
+            setRun(snap.run);
+          },
+        });
+      }
+
       if (myGen !== fetchGenRef.current) return;
       setBrief(env.brief);
       setRun(env.run);
       setLoadError(null);
     } catch (e) {
-      if (myGen === fetchGenRef.current) {
-        setLoadError(e instanceof Error ? e.message : "Run request failed");
-      }
+      if (myGen !== fetchGenRef.current) return;
+      if (e instanceof Error && e.name === "AbortError") return;
+      setLoadError(e instanceof Error ? e.message : "Run request failed");
     } finally {
+      if (abortRunRef.current === ac) abortRunRef.current = null;
       setRunLoading(false);
     }
   }, [dryRun, fixture, portalUrl]);

@@ -87,17 +87,29 @@ export default function RunPanel({
             and ensure{" "}
             <code className="rounded bg-rose-200/70 px-0.5 font-mono text-[10px] dark:bg-rose-900/70">
               TZAFON_API_KEY
-            </code>{" "}
-            is set for non-dry runs.
+            </code>
+            {" "}
+            (or set{" "}
+            <code className="rounded bg-rose-200/70 px-0.5 font-mono text-[10px] dark:bg-rose-900/70">
+              CLAIMPILOT_SIMULATE_BROWSER=true
+            </code>
+            {" "}
+            in <code className="font-mono text-[10px]">.env</code> for an offline iframe demo).
           </span>
         </div>
       ) : null}
 
       {runLoading && !dryRun && !bootstrapLoading ? (
         <div className="border-b border-indigo-300/35 bg-indigo-500/10 px-4 py-2 text-[11px] text-indigo-950 dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-100">
-          Live run in progress — the API blocks until Lightcone finishes (
-          <span className="font-medium">typically 1–10+ minutes</span>
-          ). Keep this tab open; the button shows “Running…”.
+          Live run in progress — the{" "}
+          <span className="font-medium">trace timeline updates as each browser step completes</span>{" "}
+          (runs often{" "}
+          <span className="font-medium">1–10+ minutes</span>
+          ). There are no rows during long <span className="font-mono text-[10px]">responses.create</span>{" "}
+          waits; watch the{" "}
+          <code className="font-mono text-[10px]">claimpilot-api</code> logs for{" "}
+          <span className="font-mono text-[10px]">Northstar:</span> /{" "}
+          <span className="font-mono text-[10px]">screenshot:</span> between steps. Keep this tab open.
         </div>
       ) : null}
 

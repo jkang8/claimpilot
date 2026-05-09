@@ -123,7 +123,9 @@ export type StoppedReason =
   | "needs_user_input"
   | "user_canceled"
   | "error"
-  | "dry_run_preview";
+  | "dry_run_preview"
+  | "simulated_browser"
+  | "streaming_live";
 
 export interface RunResult {
   run_id: string;

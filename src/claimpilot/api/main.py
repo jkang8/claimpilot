@@ -2,19 +2,32 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
+import queue
+import threading
 import uuid
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from claimpilot.brief import build_agent_brief
 from claimpilot.config import Settings
+from claimpilot.contracts import AgentBrief
 from claimpilot.cua_loop import run_browser_cua_loop
 from claimpilot.personas import load_persona_fixture
-from claimpilot.ui_payloads import agent_brief_ui, dry_run_placeholder, run_result_ui
+from claimpilot.simulate_cua import simulated_demo_run
+from claimpilot.ui_payloads import (
+    agent_brief_ui,
+    dry_run_placeholder,
+    run_result_ui,
+    run_stream_placeholder_ui,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -29,6 +42,28 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _env_flag(name: str) -> bool:
+    v = (os.environ.get(name) or "").strip().lower()
+    return v in {"1", "true", "yes", "on"}
+
+
+def _simulate_browser_requested() -> bool:
+    """When true with no TZAFON key, `/api/run` returns a deterministic demo RunResult."""
+
+    return _env_flag("CLAIMPILOT_SIMULATE_BROWSER")
+
+
+def _public_api_base() -> str:
+    """Base URL ClaimPilot publishes for iframe demo pages (match Vite → API routing)."""
+
+    raw = os.environ.get("CLAIMPILOT_PUBLIC_API_BASE", "").strip()
+    if raw:
+        return raw.rstrip("/")
+    host = os.environ.get("CLAIMPILOT_API_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    port = int(os.environ.get("CLAIMPILOT_API_PORT", "8799"))
+    return f"http://{host}:{port}"
 
 
 def resolve_fixture(stem: str) -> Path:
@@ -54,8 +89,48 @@ class RunRequest(BriefRequest):
 
 
 @app.get("/api/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health() -> dict[str, Any]:
+    settings = Settings()
+    tz = bool((settings.tzafon_api_key or "").strip())
+    return {
+        "status": "ok",
+        "simulate_browser": _simulate_browser_requested(),
+        "tzafon_configured": tz,
+    }
+
+
+@app.get("/api/demo/embed", response_class=HTMLResponse)
+def demo_embed_placeholder() -> HTMLResponse:
+    """Static page so the dashboard iframe has a legal http(s) src in simulate mode."""
+
+    html = """<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>ClaimPilot · simulated browser</title>
+<style>
+body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+  font: 14px ui-sans-serif, system-ui, sans-serif;
+  background: linear-gradient(160deg,#0f172a,#1e293b);
+  color: #e2e8f0;}
+.card {
+  padding: 1.5rem 2rem;
+  border-radius: 12px;
+  background: rgba(15,23,42,.55);
+  border: 1px solid rgba(148,163,184,.25);
+  max-width: 28rem;
+  line-height: 1.5;
+  text-align: center;
+}
+code { font-size:11px;background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px;}
+</style>
+<div class="card"><strong>ClaimPilot simulated live view</strong>
+<p>This is a local placeholder HTML page (<code>/api/demo/embed</code>),
+not Kernel or Lightcone chrome. Set <code>TZAFON_API_KEY</code> and unset
+<code>CLAIMPILOT_SIMULATE_BROWSER</code> for real automation.</p></div>
+</html>
+"""
+    return HTMLResponse(html)
 
 
 @app.get("/api/fixtures")
@@ -63,6 +138,27 @@ def list_fixtures() -> dict[str, list[str]]:
     d = REPO_ROOT / "fixtures"
     names = sorted(p.stem for p in d.glob("*.json") if p.is_file())
     return {"fixtures": names}
+
+
+def _bundle_for_run(body: RunRequest) -> tuple[AgentBrief, str, str, dict[str, Any]]:
+    """Shared brief / ids / UI brief payload."""
+
+    path = resolve_fixture(body.fixture)
+    persona = load_persona_fixture(path)
+    brief = build_agent_brief(persona, portal_entry_url=body.portal_url)
+    brief_id = f"brf_{uuid.uuid4().hex[:12]}"
+    run_id = f"run_{uuid.uuid4().hex[:12]}"
+    goal = body.portal_url or (str(brief.goal_entry_url) if brief.goal_entry_url else "")
+    if not goal.strip():
+        goal = "about:blank"
+    payload_brief = agent_brief_ui(brief=brief, persona=persona, brief_id=brief_id, goal_url=goal)
+    return brief, brief_id, run_id, payload_brief
+
+
+def _nd_stream(obj: Any) -> bytes:
+    """One NDJSON row for ``application/x-ndjson`` responses."""
+
+    return (json.dumps(obj, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
 
 
 @app.post("/api/brief")
@@ -79,27 +175,29 @@ def post_brief(body: BriefRequest) -> dict[str, Any]:
 
 @app.post("/api/run")
 def post_run(body: RunRequest) -> dict[str, Any]:
-    path = resolve_fixture(body.fixture)
-    persona = load_persona_fixture(path)
-    brief = build_agent_brief(persona, portal_entry_url=body.portal_url)
-    brief_id = f"brf_{uuid.uuid4().hex[:12]}"
-    run_id = f"run_{uuid.uuid4().hex[:12]}"
-    goal = body.portal_url or (str(brief.goal_entry_url) if brief.goal_entry_url else "")
-    if not goal.strip():
-        goal = "about:blank"
-
-    payload_brief = agent_brief_ui(brief=brief, persona=persona, brief_id=brief_id, goal_url=goal)
+    brief, brief_id, run_id, payload_brief = _bundle_for_run(body)
 
     if body.dry_run:
         placeholder = dry_run_placeholder(brief_id=brief_id, run_id=run_id)
         return {"brief": payload_brief, "run": placeholder}
 
     settings = Settings()
-    key = settings.tzafon_api_key.strip()
+    key = (settings.tzafon_api_key or "").strip()
+
+    sim = _simulate_browser_requested()
+    if sim and not key:
+        embed_url = _public_api_base() + "/api/demo/embed"
+        rr = simulated_demo_run(embed_page_url=embed_url)
+        payload_run = run_result_ui(rr=rr, brief_id=brief_id, run_id=run_id)
+        return {"brief": payload_brief, "run": payload_run}
+
     if not key:
         raise HTTPException(
             status_code=503,
-            detail="TZAFON_API_KEY is not configured (set in .env for real runs)",
+            detail=(
+                "TZAFON_API_KEY is not configured. For a local demo without keys set "
+                "CLAIMPILOT_SIMULATE_BROWSER=true (see .env.example)."
+            ),
         )
 
     from tzafon import Lightcone
@@ -118,6 +216,90 @@ def post_run(body: RunRequest) -> dict[str, Any]:
         "brief": payload_brief,
         "run": run_result_ui(rr=rr, brief_id=brief_id, run_id=run_id),
     }
+
+
+@app.post("/api/run/stream")
+async def post_run_stream(body: RunRequest) -> StreamingResponse:
+    """NDJSON: ``start``, ``trace`` rows, then ``final`` or ``error``."""
+
+    brief, brief_id, run_id, payload_brief = _bundle_for_run(body)
+
+    async def chunks() -> Any:
+        if body.dry_run:
+            placeholder = dry_run_placeholder(brief_id=brief_id, run_id=run_id)
+            yield _nd_stream({"phase": "final", "brief": payload_brief, "run": placeholder})
+            return
+
+        settings = Settings()
+        key = (settings.tzafon_api_key or "").strip()
+        sim = _simulate_browser_requested()
+
+        if sim and not key:
+            embed_url = _public_api_base() + "/api/demo/embed"
+            rr = simulated_demo_run(embed_page_url=embed_url)
+            starter = run_stream_placeholder_ui(brief_id=brief_id, run_id=run_id)
+            yield _nd_stream({"phase": "start", "brief": payload_brief, "run": starter})
+            for row in rr.trace_events:
+                await asyncio.sleep(0.05)
+                yield _nd_stream({"phase": "trace", "event": row})
+            payload_run = run_result_ui(rr=rr, brief_id=brief_id, run_id=run_id)
+            yield _nd_stream({"phase": "final", "brief": payload_brief, "run": payload_run})
+            return
+
+        if not key:
+            yield _nd_stream(
+                {
+                    "phase": "error",
+                    "detail": (
+                        "TZAFON_API_KEY is not configured. Use CLAIMPILOT_SIMULATE_BROWSER=true "
+                        "for offline demos, or POST /api/run for a JSON error payload."
+                    ),
+                },
+            )
+            return
+
+        starter = run_stream_placeholder_ui(brief_id=brief_id, run_id=run_id)
+        yield _nd_stream({"phase": "start", "brief": payload_brief, "run": starter})
+
+        q: queue.Queue[tuple[str, Any]] = queue.Queue()
+
+        kk = (settings.kernel_api_key or "").strip() or None
+
+        def worker() -> None:
+            def sink(row: dict[str, Any]) -> None:
+                q.put(("trace", row))
+
+            try:
+                from tzafon import Lightcone
+
+                rr_inner = run_browser_cua_loop(
+                    Lightcone(api_key=key),
+                    brief,
+                    entry_url_override=body.entry_url,
+                    max_steps=body.max_steps,
+                    kernel_api_key=kk,
+                    trace_sink=sink,
+                )
+                q.put(("done", rr_inner))
+            except Exception as exc:  # noqa: BLE001
+                q.put(("fail", repr(exc)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        while True:
+            kind, payload = await asyncio.to_thread(q.get)
+            if kind == "trace":
+                yield _nd_stream({"phase": "trace", "event": payload})
+            elif kind == "done":
+                rr_done = payload
+                payload_run = run_result_ui(rr=rr_done, brief_id=brief_id, run_id=run_id)
+                yield _nd_stream({"phase": "final", "brief": payload_brief, "run": payload_run})
+                return
+            elif kind == "fail":
+                yield _nd_stream({"phase": "error", "detail": str(payload)})
+                return
+
+    return StreamingResponse(chunks(), media_type="application/x-ndjson")
 
 
 def run() -> None:

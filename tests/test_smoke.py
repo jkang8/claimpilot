@@ -16,6 +16,8 @@ def test_load_fixture_and_agent_brief() -> None:
     assert "SNAP" in brief.goal_description
     assert any("submit" in c.lower() for c in brief.hard_constraints)
     assert persona.state == "CA"
+    assert brief.goal_entry_url is not None
+    assert "benefitcal" in str(brief.goal_entry_url).lower()
 
 
 def test_settings_explicit_values() -> None:
@@ -35,6 +37,9 @@ def test_render_cua_includes_constraints() -> None:
     persona = load_persona_fixture(p)
     brief = build_agent_brief(persona)
     text = render_cua_user_text(brief)
+    assert "browser harness targets" in text.lower()
+    assert "benefitcal" in text.lower()
+    assert "computer_use on every turn" in text.lower()
     assert "Hard constraints" in text
     assert "SNAP" in text
 

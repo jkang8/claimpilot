@@ -8,6 +8,8 @@ const STOP_LABEL: Record<StoppedReason, string> = {
   user_canceled: "Canceled by user",
   error: "Stopped — error",
   dry_run_preview: "Dry run — browser not started",
+  simulated_browser: "Simulated browser (offline demo)",
+  streaming_live: "Streaming — automation in progress",
 };
 
 const STOP_TONE: Record<StoppedReason, string> = {
@@ -18,6 +20,8 @@ const STOP_TONE: Record<StoppedReason, string> = {
   user_canceled: "slate",
   error: "rose",
   dry_run_preview: "slate",
+  simulated_browser: "indigo",
+  streaming_live: "sky",
 };
 
 export default function RunResultCard({ result }: { result: RunResult }) {
@@ -92,18 +96,24 @@ function toneBorder(t: string) {
   if (t === "emerald") return "border-emerald-500/40";
   if (t === "amber") return "border-amber-500/40";
   if (t === "rose") return "border-rose-500/40";
+  if (t === "indigo") return "border-indigo-500/40";
+  if (t === "sky") return "border-sky-500/45";
   return "border-slate-300 dark:border-slate-700";
 }
 function toneBg(t: string) {
   if (t === "emerald") return "bg-emerald-500/5";
   if (t === "amber") return "bg-amber-500/5";
   if (t === "rose") return "bg-rose-500/5";
+  if (t === "indigo") return "bg-indigo-500/5";
+  if (t === "sky") return "bg-sky-500/10";
   return "bg-white dark:bg-slate-900/40";
 }
 function toneText(t: string) {
   if (t === "emerald") return "text-emerald-800 dark:text-emerald-200";
   if (t === "amber") return "text-amber-800 dark:text-amber-200";
   if (t === "rose") return "text-rose-800 dark:text-rose-200";
+  if (t === "indigo") return "text-indigo-900 dark:text-indigo-100";
+  if (t === "sky") return "text-sky-950 dark:text-sky-100";
   return "text-slate-900 dark:text-slate-100";
 }
 function tonePill(t: string) {
@@ -112,5 +122,8 @@ function tonePill(t: string) {
   if (t === "amber")
     return "bg-amber-400/20 text-amber-800 dark:text-amber-200";
   if (t === "rose") return "bg-rose-400/20 text-rose-800 dark:text-rose-200";
+  if (t === "indigo")
+    return "bg-indigo-400/25 text-indigo-900 dark:text-indigo-100";
+  if (t === "sky") return "bg-sky-400/25 text-sky-950 dark:text-sky-50";
   return "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200";
 }

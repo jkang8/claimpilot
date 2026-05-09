@@ -16,18 +16,8 @@ from typing import Any
 from kernel import Kernel
 from tzafon import Lightcone
 
-from claimpilot.brief import render_cua_user_text
 from claimpilot.contracts import AgentBrief, RunResult
-from claimpilot.cua_loop import (
-    DISPLAY_HEIGHT,
-    DISPLAY_WIDTH,
-    Viewport,
-    _find_computer_call,
-    _log_assistant_messages,
-    _tool_spec,
-    no_computer_call_questions,
-)
-from claimpilot.safety import normalize_fragments, url_matches_blocked_fragments
+from claimpilot.cua_loop import DISPLAY_HEIGHT, DISPLAY_WIDTH, TraceSink, Viewport, _run_browser_cua_iteration
 
 log = logging.getLogger(__name__)
 
@@ -123,6 +113,11 @@ def execute_kernel_action(
         comp.click_mouse(browser_id, x=x, y=y, num_clicks=2)
         return None
 
+    if typ == "right_click":
+        x, y = int(getattr(a, "x")), int(getattr(a, "y"))
+        comp.click_mouse(browser_id, x=x, y=y, button="right")
+        return None
+
     if typ == "type":
         comp.type_text(browser_id, text=str(getattr(a, "text")))
         return None
@@ -210,6 +205,50 @@ def execute_kernel_action(
     raise NotImplementedError(f"unsupported Kernel action type: {typ!r} ({action!r})")
 
 
+class KernelBrowserPort:
+    __slots__ = ("_kernel", "_browser_id", "_endpoints", "_viewport")
+
+    def __init__(
+        self,
+        kernel: Kernel,
+        browser_id: str,
+        endpoints: dict[str, str],
+        viewport: tuple[int, int],
+    ) -> None:
+        self._kernel = kernel
+        self._browser_id = browser_id
+        self._endpoints = dict(endpoints)
+        self._viewport = viewport
+
+    @property
+    def session_id(self) -> str | None:
+        return self._browser_id
+
+    def prepare_display(self, _width: int, _height: int) -> None:
+        """Viewport is fixed when the Kernel session was created."""
+        return None
+
+    def session_endpoints_snapshot(self) -> dict[str, str]:
+        return dict(self._endpoints)
+
+    def navigate(self, url: str) -> None:
+        _playwright_goto(self._kernel, self._browser_id, url)
+
+    def screenshot_image_url_for_model(self) -> str:
+        return _screenshot_data_url(self._kernel, self._browser_id)
+
+    def pause_after_step(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+    def execute_model_action(self, action: object) -> str | None:
+        return execute_kernel_action(
+            self._kernel,
+            self._browser_id,
+            action,
+            viewport=self._viewport,
+        )
+
+
 def run_kernel_browser_cua_loop(
     client: Lightcone,
     brief: AgentBrief,
@@ -220,25 +259,17 @@ def run_kernel_browser_cua_loop(
     model: str = "tzafon.northstar-cua-fast",
     viewport: Viewport | None = None,
     emit: Callable[[str], None] | None = None,
+    trace_sink: TraceSink = None,
 ) -> RunResult:
-    """Runs CUA with a Kernel-hosted browser."""
+    """Northstar CUA loop on a Kernel browser (same iteration as hosted Lightcone)."""
 
     vw, vh = viewport or (DISPLAY_WIDTH, DISPLAY_HEIGHT)
-    blocked = normalize_fragments(brief.blocked_url_fragments)
     emit = emit or log.info
-
-    steps = 0
-    step_log: list[str] = []
-    touched: dict[str, str] = {}
 
     sid: str | None = None
     endpoints: dict[str, str] = {}
 
     emit("starting Kernel browser + Lightcone Northstar CUA loop")
-
-    instructions = render_cua_user_text(brief)
-    tools = [_tool_spec((vw, vh), environment="browser")]
-    viewport_pair = (vw, vh)
 
     kernel_client = Kernel(api_key=kernel_api_key.strip())
 
@@ -254,172 +285,31 @@ def run_kernel_browser_cua_loop(
         if created.cdp_ws_url:
             endpoints["cdp_ws_url"] = created.cdp_ws_url
 
-        def finish(
-            *,
-            step_count: int,
-            stopped_because: str,
-            fields_touched: dict[str, str],
-            questions_for_user: list[str],
-            raw_log_path: str | None = None,
-        ) -> RunResult:
-            eps = dict(endpoints) if endpoints else {}
-            return RunResult(
-                step_count=step_count,
-                stopped_because=stopped_because,
-                fields_touched=fields_touched,
-                questions_for_user=questions_for_user,
-                raw_log_path=raw_log_path,
-                session_id=sid,
-                session_endpoints=eps or None,
-                step_events=list(step_log),
-            )
+        port = KernelBrowserPort(kernel_client, sid, endpoints, (vw, vh))
 
-        entry_url: str | None = None
-        if entry_url_override:
-            entry_url = entry_url_override
-        elif brief.goal_entry_url is not None:
-            entry_url = str(brief.goal_entry_url)
-
-        if entry_url:
-            bad, matched = url_matches_blocked_fragments(entry_url, blocked)
-            if bad:
-                return finish(
-                    step_count=0,
-                    stopped_because=f"blocked_entry_url_frag:{matched}",
-                    fields_touched={},
-                    questions_for_user=[
-                        "Entry URL matches a submit-risk fragment — choose a safer landing URL."
-                    ],
-                )
-            emit(f"navigate entry {entry_url!r}")
-            _playwright_goto(kernel_client, sid, entry_url)
-
-        boot_img = _screenshot_data_url(kernel_client, sid)
-
-        response = client.responses.create(
+        return _run_browser_cua_iteration(
+            client,
+            brief=brief,
+            port=port,
+            viewport=(vw, vh),
+            max_steps=max_steps,
             model=model,
-            input=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "input_text", "text": instructions},
-                        {"type": "input_image", "image_url": boot_img, "detail": "auto"},
-                    ],
-                },
-            ],
-            tools=tools,
-        )
-
-        while steps < max_steps:
-            computer_call = _find_computer_call(response)
-            _log_assistant_messages(response)
-
-            if computer_call is None:
-                emit("no computer_call output — exiting loop cleanly")
-                return finish(
-                    step_count=steps,
-                    stopped_because="no_computer_call",
-                    fields_touched=touched.copy(),
-                    questions_for_user=no_computer_call_questions(response),
-                )
-
-            action = getattr(computer_call, "action", None)
-            if getattr(action, "type", None) == "navigate":
-                nav_url = str(getattr(action, "url", ""))
-                bad2, matched2 = url_matches_blocked_fragments(nav_url, blocked)
-                if bad2:
-                    return finish(
-                        step_count=steps,
-                        stopped_because=f"submit_gate_blocked_url:{matched2}",
-                        fields_touched=touched.copy(),
-                        questions_for_user=[
-                            (
-                                "Navigation blocked: URL looked like submit/sign stage. "
-                                "Preview: "
-                                + nav_url[:200]
-                            ),
-                        ],
-                    )
-
-            emit(f"step {steps + 1}/{max_steps} action={getattr(action, 'type', action)!r}")
-
-            try:
-                stop = execute_kernel_action(
-                    kernel_client,
-                    sid,
-                    action,
-                    viewport=viewport_pair,
-                )
-            except NotImplementedError as e:
-                return finish(
-                    step_count=steps,
-                    stopped_because="unsupported_action",
-                    fields_touched=touched.copy(),
-                    questions_for_user=[str(e)],
-                )
-            except Exception as e:  # noqa: BLE001
-                msg = str(e)[:700]
-                return finish(
-                    step_count=steps,
-                    stopped_because="action_execution_error",
-                    fields_touched=touched.copy(),
-                    questions_for_user=[msg],
-                )
-
-            steps += 1
-            action_type = getattr(action, "type", "?")
-            step_log.append(f"{steps}:{action_type}")
-            emit(f"OK executed {steps}:{action_type}")
-
-            if action_type == "type":
-                snippet = str(getattr(action, "text", ""))
-                clipped = snippet[:80] + "…" if len(snippet) > 80 else snippet
-                touched[f"type_step_{steps}"] = clipped
-
-            if stop:
-                return finish(
-                    step_count=steps,
-                    stopped_because=stop,
-                    fields_touched=touched.copy(),
-                    questions_for_user=[],
-                )
-
-            time.sleep(1.0)
-            after_img = _screenshot_data_url(kernel_client, sid)
-
-            response = client.responses.create(
-                model=model,
-                previous_response_id=response.id,
-                input=[
-                    {
-                        "type": "computer_call_output",
-                        "call_id": computer_call.call_id,
-                        "output": {"type": "input_image", "image_url": after_img, "detail": "auto"},
-                    },
-                ],
-                tools=tools,
-            )
-
-        return finish(
-            step_count=steps,
-            stopped_because="max_steps",
-            fields_touched=touched.copy(),
-            questions_for_user=[
-                f"Reached max_steps={max_steps} without terminal model action.",
-            ],
+            entry_url_override=entry_url_override,
+            emit=emit,
+            trace_sink=trace_sink,
         )
 
     except Exception as e:  # noqa: BLE001
         log.exception("Kernel CUA loop failed")
         msg = str(e)[:900]
         return RunResult(
-            step_count=steps,
+            step_count=0,
             stopped_because=f"fatal:{type(e).__name__}",
-            fields_touched=touched.copy(),
+            fields_touched={},
             questions_for_user=[msg],
             session_id=sid,
             session_endpoints=dict(endpoints) if endpoints else None,
-            step_events=list(step_log),
+            step_events=[],
         )
     finally:
         if sid is not None:

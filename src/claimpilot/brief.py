@@ -2,11 +2,43 @@ from __future__ import annotations
 
 from claimpilot.contracts import AgentBrief, PersonaFixture
 
+DEFAULT_CA_SNAP_CALFRESH_ENTRY = "https://www.benefitcal.com"
+
+
+def resolve_portal_entry_url(
+    persona: PersonaFixture,
+    portal_override: str | None,
+) -> str | None:
+    """Use an explicit portal when provided; else pick a demo-safe default where obvious."""
+
+    raw = (portal_override or "").strip()
+    if raw:
+        return raw
+    st = persona.state.strip().upper()
+    if len(st) != 2:
+        return None
+    if st != "CA":
+        return None
+    progs = {p.strip().lower() for p in persona.programs_of_interest}
+    if progs & {"snap", "calfresh", "cal fresh"}:
+        return DEFAULT_CA_SNAP_CALFRESH_ENTRY
+    return None
+
 
 def render_cua_user_text(brief: AgentBrief) -> str:
     """First-turn user block for the Responses API (goal + guardrails + hints)."""
 
-    lines: list[str] = [
+    lines: list[str] = []
+
+    if brief.goal_entry_url is not None:
+        dest = str(brief.goal_entry_url).strip()
+        lines += [
+            f"The browser harness targets {dest}; do not stall on unrelated placeholder domains.",
+            "Use computer_use on every turn until the workflow needs human input.",
+            "",
+        ]
+
+    lines += [
         brief.goal_description.strip(),
         "",
         "Hard constraints you must follow:",
@@ -75,8 +107,10 @@ def build_agent_brief(
         "stopping before any binding submit."
     )
 
+    resolved_entry = resolve_portal_entry_url(persona, portal_entry_url)
+
     return AgentBrief(
-        goal_entry_url=portal_entry_url,
+        goal_entry_url=resolved_entry,
         goal_description=goal_description,
         hard_constraints=constraints,
         field_mapping=mapping,

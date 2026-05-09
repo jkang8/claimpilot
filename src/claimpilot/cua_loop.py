@@ -2,21 +2,377 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+import time
 from collections.abc import Callable
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Protocol
 
 from tzafon import ComputerSession, Lightcone
 
 from claimpilot.brief import render_cua_user_text
 from claimpilot.contracts import AgentBrief, RunResult
 from claimpilot.safety import normalize_fragments, url_matches_blocked_fragments
+from claimpilot.trace_build import (
+    TraceTimeline,
+    describe_cua_action,
+    max_trace_step_id,
+    trace_action_row,
+    trace_budget_row,
+)
 
 log = logging.getLogger(__name__)
 
 Viewport = tuple[int, int]
 DISPLAY_WIDTH = 1280
 DISPLAY_HEIGHT = 720
+
+
+class BrowserCuaPort(Protocol):
+    """Browser backend for Northstar responses + computer_call execution (hosted or Kernel)."""
+
+    @property
+    def session_id(self) -> str | None: ...
+
+    def prepare_display(self, width: int, height: int) -> None:
+        """Resize / sync viewport; refresh session endpoint metadata where applicable."""
+
+    def session_endpoints_snapshot(self) -> dict[str, str]:
+        ...
+
+    def navigate(self, url: str) -> None: ...
+
+    def screenshot_image_url_for_model(self) -> str:
+        """HTTPS screenshot URL or data URL accepted by Responses ``input_image``."""
+
+    def pause_after_step(self, seconds: float) -> None: ...
+
+    def execute_model_action(self, action: object) -> str | None:
+        """Run one ``computer_call`` action; terminal actions return stopped_because slug."""
+
+
+class LightconeBrowserPort:
+    __slots__ = ("_computer", "_endpoints")
+
+    def __init__(self, computer: ComputerSession) -> None:
+        self._computer = computer
+        self._endpoints: dict[str, str] = {}
+
+    @property
+    def session_id(self) -> str | None:
+        return self._computer.id
+
+    def prepare_display(self, width: int, height: int) -> None:
+        self._computer.set_viewport(width, height, scale_factor=1.0)
+        self._endpoints = dict(self._computer.retrieve().endpoints or {})
+
+    def session_endpoints_snapshot(self) -> dict[str, str]:
+        return dict(self._endpoints)
+
+    def navigate(self, url: str) -> None:
+        self._computer.navigate(url)
+
+    def screenshot_image_url_for_model(self) -> str:
+        screenshot = self._computer.screenshot()
+        url = ComputerSession.get_screenshot_url(screenshot)
+        if not url:
+            raise RuntimeError("Lightcone screenshot returned no image URL")
+        return url
+
+    def pause_after_step(self, seconds: float) -> None:
+        self._computer.wait(seconds)
+
+    def execute_model_action(self, action: object) -> str | None:
+        return execute_computer_action(self._computer, action)
+
+
+TraceSink = Callable[[dict[str, Any]], None] | None
+
+
+def _run_browser_cua_iteration(
+    client: Lightcone,
+    *,
+    brief: AgentBrief,
+    port: BrowserCuaPort,
+    viewport: Viewport,
+    max_steps: int,
+    model: str,
+    entry_url_override: str | None,
+    emit: Callable[[str], None],
+    trace_sink: TraceSink = None,
+) -> RunResult:
+    vw, vh = viewport
+    blocked = normalize_fragments(brief.blocked_url_fragments)
+    instructions = render_cua_user_text(brief)
+    environment = "browser"
+    tools = [_tool_spec((vw, vh), environment=environment)]
+    img_detail = _responses_input_image_detail()
+
+    steps = 0
+    step_log: list[str] = []
+    touched: dict[str, str] = {}
+    trace_events: list[dict[str, Any]] = []
+    timeline = TraceTimeline()
+
+    def emit_trace_live(row: dict[str, Any]) -> None:
+        if trace_sink is not None:
+            trace_sink(row)
+
+    def finish(
+        *,
+        step_count: int,
+        stopped_because: str,
+        fields_touched: dict[str, str],
+        questions_for_user: list[str],
+        raw_log_path: str | None = None,
+        sid: str | None = None,
+        eps: dict[str, str] | None = None,
+    ) -> RunResult:
+        endpoints = eps if eps is not None else port.session_endpoints_snapshot()
+        trace_out = list(trace_events)
+        if trace_out or step_count > 0:
+            exhausted = stopped_because == "max_steps"
+            bud_id = step_count if step_count > 0 else max_trace_step_id(trace_out)
+            if bud_id < 1 and trace_out:
+                bud_id = max_trace_step_id(trace_out)
+            bud = trace_budget_row(
+                step_id=bud_id,
+                ts_iso=timeline.peek_ts(),
+                counter_name="max_steps",
+                value=step_count,
+                exhausted=exhausted,
+            )
+            trace_out.append(bud)
+            emit_trace_live(bud)
+            timeline.advance(0, gap_ms=40)
+        return RunResult(
+            step_count=step_count,
+            stopped_because=stopped_because,
+            fields_touched=fields_touched,
+            questions_for_user=questions_for_user,
+            raw_log_path=raw_log_path,
+            session_id=sid if sid is not None else port.session_id,
+            session_endpoints=(dict(endpoints) if endpoints else None),
+            step_events=list(step_log),
+            trace_events=trace_out,
+        )
+
+    try:
+        port.prepare_display(vw, vh)
+
+        entry_url: str | None = None
+        if entry_url_override:
+            entry_url = entry_url_override
+        elif brief.goal_entry_url is not None:
+            entry_url = str(brief.goal_entry_url)
+
+        if entry_url:
+            bad, matched = url_matches_blocked_fragments(entry_url, blocked)
+            if bad:
+                return finish(
+                    step_count=0,
+                    stopped_because=f"blocked_entry_url_frag:{matched}",
+                    fields_touched={},
+                    questions_for_user=[
+                        "Entry URL matches a submit-risk fragment — choose a safer landing URL."
+                    ],
+                    eps=port.session_endpoints_snapshot(),
+                )
+            emit(f"navigate entry {entry_url!r}")
+            tn0 = time.monotonic()
+            port.navigate(entry_url)
+            dur_nav = max(1, int((time.monotonic() - tn0) * 1000))
+            nav_ts = timeline.peek_ts()
+            nav_trace = trace_action_row(
+                step_id=1,
+                ts_iso=nav_ts,
+                goal="Navigate to briefing entry URL",
+                action="goto",
+                target_ref=entry_url,
+                duration_ms=dur_nav,
+                triggers_fired=[],
+            )
+            trace_events.append(nav_trace)
+            emit_trace_live(nav_trace)
+            timeline.advance(dur_nav)
+            trace_row_offset = 1
+        else:
+            trace_row_offset = 0
+
+        ts = time.monotonic()
+        emit(
+            "screenshot: capturing initial viewport for Northstar "
+            "(Kernel/Lightcone can take a bit)…"
+        )
+        screenshot_url = port.screenshot_image_url_for_model()
+        emit(f"screenshot: initial ready in {time.monotonic() - ts:.1f}s")
+
+        tr = time.monotonic()
+        emit("Northstar: first responses.create in flight (often 30–120s+)…")
+        response = client.responses.create(
+            model=model,
+            input=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": instructions},
+                        {"type": "input_image", "image_url": screenshot_url, "detail": img_detail},
+                    ],
+                },
+            ],
+            tools=tools,
+        )
+        emit(
+            "Northstar: first response received in "
+            f"{time.monotonic() - tr:.1f}s id={getattr(response, 'id', '?')}"
+        )
+
+        while steps < max_steps:
+            computer_call = _find_computer_call(response)
+            _log_assistant_messages(response)
+
+            if computer_call is None:
+                emit("no computer_call output — exiting loop cleanly")
+                for line in _northstar_response_diagnostics(response):
+                    log.warning("Northstar (no computer_call): %s", line)
+                    emit(f"northstar_diag: {line}")
+                return finish(
+                    step_count=steps,
+                    stopped_because="no_computer_call",
+                    fields_touched=touched.copy(),
+                    questions_for_user=no_computer_call_questions(response),
+                )
+
+            action = getattr(computer_call, "action", None)
+            pending = getattr(computer_call, "pending_safety_checks", None) or []
+            if pending:
+                log.warning(
+                    "pending_safety_checks on call_id=%s: %s",
+                    getattr(computer_call, "call_id", ""),
+                    pending,
+                )
+
+            if getattr(action, "type", None) == "navigate":
+                nav_url = str(getattr(action, "url", ""))
+                bad, matched = url_matches_blocked_fragments(nav_url, blocked)
+                if bad:
+                    return finish(
+                        step_count=steps,
+                        stopped_because=f"submit_gate_blocked_url:{matched}",
+                        fields_touched=touched.copy(),
+                        questions_for_user=[
+                            (
+                                "Navigation blocked: URL looked like submit/sign stage. "
+                                "Preview: "
+                                + nav_url[:200]
+                            ),
+                        ],
+                    )
+
+            emit(f"step {steps + 1}/{max_steps} action={getattr(action, 'type', action)!r}")
+
+            try:
+                ta0 = time.monotonic()
+                stop = port.execute_model_action(action)
+                dur_act = max(1, int((time.monotonic() - ta0) * 1000))
+            except NotImplementedError as e:
+                return finish(
+                    step_count=steps,
+                    stopped_because="unsupported_action",
+                    fields_touched=touched.copy(),
+                    questions_for_user=[str(e)],
+                )
+            except Exception as e:  # noqa: BLE001
+                msg = str(e)[:700]
+                return finish(
+                    step_count=steps,
+                    stopped_because="action_execution_error",
+                    fields_touched=touched.copy(),
+                    questions_for_user=[msg],
+                )
+
+            steps += 1
+            action_type = getattr(action, "type", "?")
+            step_log.append(f"{steps}:{action_type}")
+            emit(f"OK executed {steps}:{action_type}")
+            goal, target_ref = describe_cua_action(action)
+            row_step_id = trace_row_offset + steps
+            act_trace = trace_action_row(
+                step_id=row_step_id,
+                ts_iso=timeline.peek_ts(),
+                goal=goal,
+                action=str(action_type),
+                target_ref=target_ref,
+                duration_ms=dur_act,
+                triggers_fired=[],
+            )
+            trace_events.append(act_trace)
+            emit_trace_live(act_trace)
+            timeline.advance(dur_act)
+
+            if action_type == "type":
+                snippet = getattr(action, "text", "")
+                clipped = snippet[:80] + "…" if len(snippet) > 80 else snippet
+                touched[f"type_step_{steps}"] = clipped
+
+            if stop:
+                return finish(
+                    step_count=steps,
+                    stopped_because=stop,
+                    fields_touched=touched.copy(),
+                    questions_for_user=[],
+                )
+
+            port.pause_after_step(1.0)
+            ts2 = time.monotonic()
+            emit(f"screenshot: post-step capture (after step {steps})…")
+            after_url = port.screenshot_image_url_for_model()
+            emit(f"screenshot: post-step ready in {time.monotonic() - ts2:.1f}s")
+
+            tr2 = time.monotonic()
+            emit(f"Northstar: follow-up responses.create (completed steps={steps}/{max_steps})…")
+            response = client.responses.create(
+                model=model,
+                previous_response_id=response.id,
+                input=[
+                    {
+                        "type": "computer_call_output",
+                        "call_id": computer_call.call_id,
+                        "output": {
+                            "type": "input_image",
+                            "image_url": after_url,
+                            "detail": img_detail,
+                        },
+                    },
+                ],
+                tools=tools,
+            )
+            emit(
+                "Northstar: follow-up response in "
+                f"{time.monotonic() - tr2:.1f}s id={getattr(response, 'id', '?')}"
+            )
+
+        return finish(
+            step_count=steps,
+            stopped_because="max_steps",
+            fields_touched=touched.copy(),
+            questions_for_user=[
+                f"Reached max_steps={max_steps} without terminal model action.",
+            ],
+        )
+    except Exception as e:  # noqa: BLE001
+        log.exception("CUA loop failed")
+        msg = str(e)[:900]
+        snap = port.session_endpoints_snapshot()
+        return finish(
+            step_count=steps,
+            stopped_because=f"fatal:{type(e).__name__}",
+            fields_touched=touched.copy(),
+            questions_for_user=[msg],
+            eps=dict(snap) if snap else None,
+        )
 
 
 def execute_computer_action(computer: ComputerSession, action: object) -> str | None:
@@ -168,6 +524,15 @@ def _flatten_key_sequence(keys: object) -> list[str]:
     return flat
 
 
+def _responses_input_image_detail() -> str:
+    """``auto`` unless env ``CLAIMPILOT_INPUT_IMAGE_DETAIL`` is ``low`` or ``high``."""
+
+    v = (os.environ.get("CLAIMPILOT_INPUT_IMAGE_DETAIL") or "auto").strip().lower()
+    if v in {"auto", "low", "high"}:
+        return v
+    return "auto"
+
+
 def _tool_spec(viewport: Viewport, *, environment: str) -> dict[str, Any]:
     w, h = viewport
     return {
@@ -178,25 +543,348 @@ def _tool_spec(viewport: Viewport, *, environment: str) -> dict[str, Any]:
     }
 
 
-def _find_computer_call(response: Any) -> Any | None:
-    outputs = getattr(response, "output", None) or []
-    for item in outputs:
-        t = getattr(item, "type", None)
-        if t == "computer_call":
-            return item
-        if isinstance(item, dict) and item.get("type") == "computer_call":
-            return item
+KNOWN_BROWSER_ACTION_TYPES = frozenset(
+    {
+        "click",
+        "right_click",
+        "double_click",
+        "type",
+        "keypress",
+        "key",
+        "scroll",
+        "drag",
+        "move",
+        "screenshot",
+        "wait",
+        "navigate",
+        "point_and_type",
+        "terminate",
+        "answer",
+        "done",
+        "mouse_down",
+        "mouse_up",
+        "key_down",
+        "key_up",
+    }
+)
+
+
+def _output_item_field(item: Any, key: str, default: Any = None) -> Any:
+    if isinstance(item, dict):
+        return item.get(key, default)
+    return getattr(item, key, default)
+
+
+def _json_to_action_namespace(action: dict[str, Any]) -> Any:
+    """Turn JSON action blobs into namespaces so ``getattr(.., \"x\")`` paths work."""
+
+    def walk(val: Any) -> Any:
+        if isinstance(val, dict):
+            return SimpleNamespace(**{k: walk(v) for k, v in val.items()})
+        if isinstance(val, list):
+            return [walk(x) for x in val]
+        return val
+
+    return walk(action)
+
+
+def _parse_function_call_arguments(args_raw: str) -> dict[str, Any] | None:
+    """Parse ``function_call.arguments``; unwrap if the payload is JSON encoded twice."""
+
+    s = str(args_raw or "").strip()
+    if not s:
+        return None
+    try:
+        val: Any = json.loads(s)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(val, str):
+        try:
+            val = json.loads(val)
+        except json.JSONDecodeError:
+            return None
+    return val if isinstance(val, dict) else None
+
+
+def _first_nested_browser_action(obj: Any) -> dict[str, Any] | None:
+    """Depth-first search for a dict carrying a browser tool ``type`` (Northstar nests vary)."""
+
+    if isinstance(obj, dict):
+        t = obj.get("type")
+        if isinstance(t, str) and t in KNOWN_BROWSER_ACTION_TYPES:
+            return dict(obj)
+        for v in obj.values():
+            found = _first_nested_browser_action(v)
+            if found is not None:
+                return found
+    elif isinstance(obj, list):
+        for elt in obj:
+            found = _first_nested_browser_action(elt)
+            if found is not None:
+                return found
     return None
 
 
-def _log_assistant_messages(response: Any) -> None:
-    for item in getattr(response, "output", None) or []:
-        if getattr(item, "type", None) != "message":
+def _tool_call_candidate_ids(item: Any) -> list[str]:
+    """Different Responses builds use ``call_id``, ``id``, or ``tool_call_id``."""
+
+    out: list[str] = []
+    for key in ("call_id", "tool_call_id", "id"):
+        v = _output_item_field(item, key)
+        if v is None or v is False:
             continue
-        for block in getattr(item, "content", None) or []:
-            txt = getattr(block, "text", None)
-            if txt:
-                log.info("Northstar says: %s", txt.strip())
+        s = str(v).strip()
+        if s:
+            out.append(s)
+    return out
+
+
+def _explicit_fc_action_candidates(root: dict[str, Any]) -> dict[str, Any] | None:
+    cc = root.get("computer_call")
+    if isinstance(cc, dict):
+        act = cc.get("action")
+        if isinstance(act, dict) and act.get("type") in KNOWN_BROWSER_ACTION_TYPES:
+            return dict(act)
+
+    inner_action = root.get("action")
+    if isinstance(inner_action, dict) and inner_action.get("type") in KNOWN_BROWSER_ACTION_TYPES:
+        return dict(inner_action)
+
+    if root.get("type") in KNOWN_BROWSER_ACTION_TYPES:
+        return dict(root)
+
+    nested_in = root.get("input")
+    if isinstance(nested_in, dict):
+        ain = nested_in.get("action")
+        if isinstance(ain, dict) and ain.get("type") in KNOWN_BROWSER_ACTION_TYPES:
+            return dict(ain)
+
+    tools = root.get("tool_calls")
+    if isinstance(tools, list) and tools:
+        first = tools[0]
+        if isinstance(first, dict):
+            inner = first.get("function") or first
+            inner_args = inner.get("arguments") if isinstance(inner, dict) else None
+            if isinstance(inner_args, str):
+                nested_root = _parse_function_call_arguments(inner_args)
+                if nested_root:
+                    cand = _explicit_fc_action_candidates(nested_root)
+                    if cand is None:
+                        cand = _first_nested_browser_action(nested_root)
+                    return cand
+
+    result = root.get("result")
+    if isinstance(result, dict):
+        cand = _explicit_fc_action_candidates(result) or _first_nested_browser_action(result)
+        return cand
+
+    return None
+
+
+def _computer_from_function_call_item(item: Any) -> Any | None:
+    """Northstar occasionally emits ``function_call`` instead of ``computer_call`` — normalize."""
+
+    if _output_item_field(item, "type") != "function_call":
+        return None
+    name = str(_output_item_field(item, "name", "") or "").strip().lower().replace("-", "_")
+    args_field = _output_item_field(item, "arguments")
+
+    root: dict[str, Any] | None
+    args_raw = ""
+    if isinstance(args_field, dict):
+        root = dict(args_field)
+    else:
+        args_raw = str(args_field or "")
+        root = _parse_function_call_arguments(args_raw)
+    if root is None:
+        log.warning(
+            "function_call.arguments JSON unreadable (%r); preview=%s",
+            name,
+            args_raw[:220],
+        )
+        return None
+
+    action_dict = (
+        _explicit_fc_action_candidates(root)
+        or _first_nested_browser_action(root)
+    )
+
+    if not action_dict or action_dict.get("type") not in KNOWN_BROWSER_ACTION_TYPES:
+        try:
+            debug_blob = args_raw if str(args_raw).strip() else json.dumps(root, default=str)
+        except Exception:  # noqa: BLE001
+            debug_blob = repr(root)[:1200]
+        log.warning(
+            "function_call arguments did not yield a browser action (name=%r); payload=%s",
+            name,
+            debug_blob[:1200],
+        )
+        return None
+
+    cid = ""
+    for candidate in _tool_call_candidate_ids(item):
+        if candidate:
+            cid = candidate
+            break
+    if not cid:
+        try:
+            dbg = args_raw if str(args_raw).strip() else json.dumps(root, default=str)
+        except Exception:  # noqa: BLE001
+            dbg = repr(root)
+        log.warning(
+            "function_call missing call_id/tool_call_id/id — cannot ACK to Northstar "
+            "(name=%r payload=%s)",
+            name,
+            dbg[:400],
+        )
+        return None
+    action_ns = _json_to_action_namespace(action_dict)
+
+    log.info(
+        "Northstar emitted function_call (name=%s) — mapping to computer_call call_id=%s action=%s",
+        name or "?",
+        cid,
+        getattr(action_ns, "type", action_dict.get("type")),
+    )
+    return SimpleNamespace(
+        call_id=str(cid),
+        action=action_ns,
+        pending_safety_checks=list(_output_item_field(item, "pending_safety_checks", []) or []),
+        type="computer_call",
+    )
+
+
+def _find_computer_call(response: Any) -> Any | None:
+    outputs = getattr(response, "output", None) or []
+    for item in outputs:
+        t = _output_item_field(item, "type")
+        if t == "computer_call":
+            return item
+
+    for item in outputs:
+        shim = _computer_from_function_call_item(item)
+        if shim is not None:
+            return shim
+    return None
+
+
+def _northstar_response_diagnostics(response: Any) -> list[str]:
+    """Structured hints when the Responses payload has no ``computer_call`` (UI + stderr)."""
+
+    out: list[str] = []
+    st = getattr(response, "status", None)
+    if st is not None and st != "completed":
+        out.append(
+            "response.status is not 'completed' — the model invocation may have failed "
+            f"or been truncated ({st=!r})."
+        )
+    err = getattr(response, "error", None)
+    if isinstance(err, dict) and err:
+        msg = err.get("message") or err.get("code") or str(err)
+        snippet = str(msg)[:450]
+        if snippet:
+            out.append(f"response.error: {snippet}")
+    elif err:
+        out.append(f"response.error: {str(err)[:450]}")
+
+    outputs = getattr(response, "output", None) or []
+    if not outputs:
+        out.append(
+            "response.output was empty (oversized image, policy filter, or API error are common)."
+        )
+    kinds = _response_output_types(outputs)
+    if kinds:
+        out.append(f"response.output types observed: [{', '.join(kinds)}]")
+        if kinds == ["message"]:
+            out.append(_message_blocks_debug_summary(outputs))
+            usage = getattr(response, "usage", None)
+            inp = getattr(usage, "input_tokens", None) if usage is not None else None
+            outp = getattr(usage, "output_tokens", None) if usage is not None else None
+            if isinstance(inp, int) and isinstance(outp, int) and inp > 8000 and outp < 200:
+                out.append(
+                    "Very low output vs high input tokens often means refusal, truncation, "
+                    "or overloaded context — try CLAIMPILOT_INPUT_IMAGE_DETAIL=low, fewer prior "
+                    "turns, or a simpler landing page."
+                )
+        if kinds == ["function_call"]:
+            out.append(
+                "Search API stderr for: function_call arguments did not yield a browser action "
+                "(payload includes the raw tool JSON so parsers can be extended)."
+            )
+        if kinds == ["reasoning"]:
+            out.append(
+                "Only 'reasoning' blocks were returned; Northstar needed a visible computer_call. "
+                "Try CLAIMPILOT_INPUT_IMAGE_DETAIL=low or retry once."
+            )
+
+    rid = getattr(response, "id", None)
+    if rid:
+        out.append(f"response.id={str(rid)[:120]} (for Lightcone / support logs).")
+
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        inp = getattr(usage, "input_tokens", None)
+        outp = getattr(usage, "output_tokens", None)
+        tot = getattr(usage, "total_tokens", None)
+        if inp is not None or outp is not None or tot is not None:
+            out.append(f"usage tokens≈ in={inp} out={outp} total={tot}")
+    return out
+
+
+def _response_output_types(outputs: list[Any]) -> list[str]:
+    kinds: list[str] = []
+    for item in outputs:
+        if isinstance(item, dict):
+            kinds.append(str(item.get("type", "?")))
+        else:
+            kinds.append(str(getattr(item, "type", "?")))
+    return kinds
+
+
+def _message_block_plain_text(block: Any) -> str:
+    """Normalize Responses message content (``output_text``, ``refusal``, legacy ``text``)."""
+
+    if isinstance(block, dict):
+        btype = str(block.get("type", ""))
+        if btype == "refusal":
+            return str(block.get("refusal", "")).strip()
+        tx = block.get("text")
+        if tx is not None:
+            return str(tx).strip()
+        return ""
+
+    btype = str(getattr(block, "type", "") or "")
+    if btype == "refusal":
+        return str(getattr(block, "refusal", None) or "").strip()
+    txt = getattr(block, "text", None)
+    if txt is not None:
+        return str(txt).strip()
+    return ""
+
+
+def _iterate_message_outputs(response: Any) -> Any:
+    for item in getattr(response, "output", None) or []:
+        itype = getattr(item, "type", None)
+        content = getattr(item, "content", None)
+        if isinstance(item, dict):
+            itype = item.get("type", itype)
+            content = item.get("content", content)
+        if itype != "message":
+            continue
+        yield content or []
+
+
+def _log_assistant_messages(response: Any) -> None:
+    for msg_content in _iterate_message_outputs(response):
+        for block in msg_content:
+            snippet = _message_block_plain_text(block)
+            if not snippet:
+                continue
+            bt = getattr(block, "type", None) if not isinstance(block, dict) else block.get("type")
+            if bt == "refusal":
+                log.info("Northstar refusal: %s", snippet)
+            else:
+                log.info("Northstar says: %s", snippet)
 
 
 def northstar_assistant_text_chunks(
@@ -208,20 +896,12 @@ def northstar_assistant_text_chunks(
     """Plain-text from assistant ``message`` items (shown in UI when there is no computer_call)."""
 
     chunks: list[str] = []
-    for item in getattr(response, "output", None) or []:
-        itype = getattr(item, "type", None)
-        content = getattr(item, "content", None)
-        if isinstance(item, dict):
-            itype = item.get("type", itype)
-            content = item.get("content", content)
-        if itype != "message":
-            continue
-        for block in content or []:
-            if isinstance(block, dict):
-                txt = block.get("text") or ""
-            else:
-                txt = getattr(block, "text", None) or ""
-            stripped = txt.strip()
+    for msg_content in _iterate_message_outputs(response):
+        for block in msg_content:
+            stripped = _message_block_plain_text(block)
+            bt = getattr(block, "type", None) if not isinstance(block, dict) else block.get("type")
+            if bt == "refusal" and stripped:
+                stripped = f"[model refusal] {stripped}"
             if not stripped:
                 continue
             if len(stripped) > max_chars:
@@ -232,6 +912,28 @@ def northstar_assistant_text_chunks(
     return chunks
 
 
+def _message_blocks_debug_summary(output_items: list[Any], *, limit: int = 800) -> str:
+    parts: list[str] = []
+    for item in output_items:
+        t = getattr(item, "type", None) if not isinstance(item, dict) else item.get("type")
+        if t != "message":
+            continue
+        if isinstance(item, dict):
+            content = item.get("content")
+        else:
+            content = getattr(item, "content", None)
+        for block in content or []:
+            if isinstance(block, dict):
+                bt = block.get("type", "?")
+            else:
+                bt = getattr(block, "type", "?")
+            excerpt = _message_block_plain_text(block)
+            excerpt = excerpt[:300] + ("…" if len(excerpt) > 300 else "")
+            parts.append(f"message.content[{bt}]={excerpt!r}")
+    blob = "; ".join(parts) if parts else "(message with no parsed content)"
+    return blob[:limit]
+
+
 def no_computer_call_questions(response: Any) -> list[str]:
     """Human-facing lines when Northstar omitted a ``computer_call``."""
 
@@ -240,14 +942,20 @@ def no_computer_call_questions(response: Any) -> list[str]:
         "(no computer_call in the API response)."
     )
     excerpts = northstar_assistant_text_chunks(response)
-    if excerpts:
-        return [prelude, *excerpts]
-    prelude += " There was no assistant text block on this response."
-    prelude += (
-        " Check server stdout for prior ‘Northstar says:’ logs, "
-        "or enable verbose Responses logging."
+    diag = _northstar_response_diagnostics(response)
+    tip = (
+        " If screenshots are huge (Kernel data URLs), set "
+        "CLAIMPILOT_INPUT_IMAGE_DETAIL=low in .env. "
+        "Stderr echoes lines prefixed with northstar_diag during the loop."
     )
-    return [prelude]
+    if excerpts:
+        return [prelude, *excerpts, *diag]
+    follow = (
+        " There was no assistant text block on this response."
+        " Check stderr for preceding ‘northstar_diag: …’ lines and ‘Northstar (no computer_call)’. "
+        f"{tip.strip()}"
+    )
+    return [prelude + follow, *diag]
 
 
 def run_browser_cua_loop(
@@ -260,11 +968,11 @@ def run_browser_cua_loop(
     viewport: Viewport | None = None,
     emit: Callable[[str], None] | None = None,
     kernel_api_key: str | None = None,
+    trace_sink: TraceSink = None,
 ) -> RunResult:
     """Run CUA: Kernel browser when ``KERNEL_API_KEY`` is configured, else Lightcone hosted."""
 
     vw, vh = viewport or (DISPLAY_WIDTH, DISPLAY_HEIGHT)
-    blocked = normalize_fragments(brief.blocked_url_fragments)
 
     emit = emit or log.info
 
@@ -293,199 +1001,34 @@ def run_browser_cua_loop(
             model=model,
             viewport=viewport or (DISPLAY_WIDTH, DISPLAY_HEIGHT),
             emit=emit,
+            trace_sink=trace_sink,
         )
-
-    steps = 0
-    step_log: list[str] = []
-    touched: dict[str, str] = {}
-    last_session_id: str | None = None
-    last_session_eps: dict[str, str] | None = None
 
     emit("starting Lightcone browser + CUA loop")
 
-    instructions = render_cua_user_text(brief)
-    environment = "browser"
-    tools = [_tool_spec((vw, vh), environment=environment)]
-
     try:
         with client.computer.create(kind="browser") as computer:
-            computer.set_viewport(vw, vh, scale_factor=1.0)
-            last_session_id = computer.id
-            last_session_eps = dict(computer.retrieve().endpoints or {})
-
-            def finish(
-                *,
-                step_count: int,
-                stopped_because: str,
-                fields_touched: dict[str, str],
-                questions_for_user: list[str],
-                raw_log_path: str | None = None,
-            ) -> RunResult:
-                eps = dict(last_session_eps) if last_session_eps else {}
-                return RunResult(
-                    step_count=step_count,
-                    stopped_because=stopped_because,
-                    fields_touched=fields_touched,
-                    questions_for_user=questions_for_user,
-                    raw_log_path=raw_log_path,
-                    session_id=last_session_id,
-                    session_endpoints=eps or None,
-                    step_events=list(step_log),
-                )
-
-            entry_url: str | None = None
-            if entry_url_override:
-                entry_url = entry_url_override
-            elif brief.goal_entry_url is not None:
-                entry_url = str(brief.goal_entry_url)
-
-            if entry_url:
-                bad, matched = url_matches_blocked_fragments(entry_url, blocked)
-                if bad:
-                    return finish(
-                        step_count=0,
-                        stopped_because=f"blocked_entry_url_frag:{matched}",
-                        fields_touched={},
-                        questions_for_user=[
-                            "Entry URL matches a submit-risk fragment — choose a safer landing URL."
-                        ],
-                    )
-                emit(f"navigate entry {entry_url!r}")
-                computer.navigate(entry_url)
-
-            screenshot = computer.screenshot()
-            screenshot_url = computer.get_screenshot_url(screenshot)
-
-            response = client.responses.create(
+            port = LightconeBrowserPort(computer)
+            return _run_browser_cua_iteration(
+                client,
+                brief=brief,
+                port=port,
+                viewport=(vw, vh),
+                max_steps=max_steps,
                 model=model,
-                input=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "input_text", "text": instructions},
-                            {"type": "input_image", "image_url": screenshot_url, "detail": "auto"},
-                        ],
-                    },
-                ],
-                tools=tools,
+                entry_url_override=entry_url_override,
+                emit=emit,
+                trace_sink=trace_sink,
             )
-
-            while steps < max_steps:
-                computer_call = _find_computer_call(response)
-                _log_assistant_messages(response)
-
-                if computer_call is None:
-                    emit("no computer_call output — exiting loop cleanly")
-                    return finish(
-                        step_count=steps,
-                        stopped_because="no_computer_call",
-                        fields_touched=touched.copy(),
-                        questions_for_user=no_computer_call_questions(response),
-                    )
-
-                action = getattr(computer_call, "action", None)
-                pending = getattr(computer_call, "pending_safety_checks", None) or []
-                if pending:
-                    log.warning(
-                        "pending_safety_checks on call_id=%s: %s",
-                        getattr(computer_call, "call_id", ""),
-                        pending,
-                    )
-
-                if getattr(action, "type", None) == "navigate":
-                    nav_url = str(getattr(action, "url", ""))
-                    bad, matched = url_matches_blocked_fragments(nav_url, blocked)
-                    if bad:
-                        return finish(
-                            step_count=steps,
-                            stopped_because=f"submit_gate_blocked_url:{matched}",
-                            fields_touched=touched.copy(),
-                            questions_for_user=[
-                                (
-                                    "Navigation blocked: URL looked like submit/sign stage. "
-                                    "Preview: "
-                                    + nav_url[:200]
-                                ),
-                            ],
-                        )
-
-                emit(f"step {steps + 1}/{max_steps} action={getattr(action, 'type', action)!r}")
-
-                try:
-                    stop = execute_computer_action(computer, action)
-                except NotImplementedError as e:
-                    return finish(
-                        step_count=steps,
-                        stopped_because="unsupported_action",
-                        fields_touched=touched.copy(),
-                        questions_for_user=[str(e)],
-                    )
-                except Exception as e:  # noqa: BLE001
-                    msg = str(e)[:700]
-                    return finish(
-                        step_count=steps,
-                        stopped_because="action_execution_error",
-                        fields_touched=touched.copy(),
-                        questions_for_user=[msg],
-                    )
-
-                steps += 1
-                action_type = getattr(action, "type", "?")
-                step_log.append(f"{steps}:{action_type}")
-                emit(f"OK executed {steps}:{action_type}")
-
-                if action_type == "type":
-                    snippet = getattr(action, "text", "")
-                    clipped = snippet[:80] + "…" if len(snippet) > 80 else snippet
-                    touched[f"type_step_{steps}"] = clipped
-
-                if stop:
-                    return finish(
-                        step_count=steps,
-                        stopped_because=stop,
-                        fields_touched=touched.copy(),
-                        questions_for_user=[],
-                    )
-
-                computer.wait(1.0)
-                screenshot_after = computer.screenshot()
-                after_url = computer.get_screenshot_url(screenshot_after)
-
-                response = client.responses.create(
-                    model=model,
-                    previous_response_id=response.id,
-                    input=[
-                        {
-                            "type": "computer_call_output",
-                            "call_id": computer_call.call_id,
-                            "output": {
-                                "type": "input_image",
-                                "image_url": after_url,
-                                "detail": "auto",
-                            },
-                        },
-                    ],
-                    tools=tools,
-                )
-
-            return finish(
-                step_count=steps,
-                stopped_because="max_steps",
-                fields_touched=touched.copy(),
-                questions_for_user=[
-                    f"Reached max_steps={max_steps} without terminal model action.",
-                ],
-            )
-
     except Exception as e:  # noqa: BLE001
-        log.exception("CUA loop failed")
+        log.exception("Lightcone browser session unavailable")
         msg = str(e)[:900]
         return RunResult(
-            step_count=steps,
+            step_count=0,
             stopped_because=f"fatal:{type(e).__name__}",
-            fields_touched=touched.copy(),
+            fields_touched={},
             questions_for_user=[msg],
-            session_id=last_session_id,
-            session_endpoints=dict(last_session_eps) if last_session_eps else None,
-            step_events=list(step_log),
+            session_id=None,
+            session_endpoints=None,
+            step_events=[],
         )

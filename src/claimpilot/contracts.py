@@ -7,7 +7,7 @@ Source of truth is these Pydantic models. Export JSON Schema for docgen or FFI:
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, HttpUrl
 
@@ -104,4 +104,11 @@ class RunResult(BaseModel):
     step_events: list[str] = Field(
         default_factory=list,
         description="Per-step action log, e.g. '3:click' for UI trace synthesis.",
+    )
+    trace_events: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description=(
+            "Structured TraceEvent rows for dashboard (mirror src/types.ts); "
+            "when empty the API falls back to step_events-derived actions."
+        ),
     )
