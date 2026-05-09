@@ -13,9 +13,15 @@ export default function TraceLog({ trace }: { trace: TraceEvent[] }) {
         </span>
       </div>
       <ol className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-4 py-2.5">
-        {trace.map((e) => (
-          <EventRow key={e.event_id} event={e} />
-        ))}
+        {trace.length === 0 ? (
+          <li className="list-none py-8 text-center text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+            No trace events yet. This list updates from the ClaimPilot API when you{" "}
+            <span className="font-medium text-slate-600 dark:text-slate-300">Refresh run</span>{" "}
+            (dry run) or complete a live browser run.
+          </li>
+        ) : (
+          trace.map((e) => <EventRow key={e.event_id} event={e} />)
+        )}
       </ol>
     </div>
   );

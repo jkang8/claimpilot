@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchRunEnvelope, streamRunEnvelope } from "./api/dashboard";
 import IntakePanel from "./components/IntakePanel";
 import RunPanel from "./components/RunPanel";
-import { mockBrief, mockChat, mockResult } from "./mockData";
+import { mockBrief, mockChat, skeletonRunResult } from "./mockData";
 import type { AgentBrief, RunResult } from "./types";
 
 type Theme = "light" | "dark";
@@ -21,7 +21,7 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
 
   const [brief, setBrief] = useState<AgentBrief>(mockBrief);
-  const [run, setRun] = useState<RunResult>(mockResult);
+  const [run, setRun] = useState<RunResult>(skeletonRunResult);
   const [fixture] = useState(DEFAULT_FIXTURE);
   const [portalUrl] = useState<string | null>(null);
   const [dryRun, setDryRun] = useState(true);
@@ -68,7 +68,7 @@ export default function App() {
         if (!cancelled && myGen === fetchGenRef.current) {
           setLoadError(e instanceof Error ? e.message : "Could not reach ClaimPilot API");
           setBrief(mockBrief);
-          setRun(mockResult);
+          setRun(skeletonRunResult);
         }
       } finally {
         if (!cancelled) setBootstrapLoading(false);
