@@ -3,8 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   WORKFLOW_STEPS,
   deriveWorkflowPhase,
-  mfaChatPrompt,
-  operatorInputChatPrompt,
   workflowStepStatuses,
   type WorkflowStepStatus,
 } from "../workflowModel";
@@ -23,7 +21,9 @@ interface Playback {
   visibleMessages: ChatMessage[];
   thinking: boolean;
   streamText: string | null;
-  briefVisible: boolean;
+  // ID of the assistant message after which the brief card should appear.
+  // Set once when the brief first reveals; never moves again.
+  briefAnchorId: string | null;
 }
 
 function useChatPlayback(
@@ -33,7 +33,7 @@ function useChatPlayback(
   const [visibleMessages, setVisible] = useState<ChatMessage[]>([]);
   const [thinking, setThinking] = useState(false);
   const [streamText, setStreamText] = useState<string | null>(null);
-  const [briefVisible, setBriefVisible] = useState(false);
+  const [briefAnchorId, setBriefAnchorId] = useState<string | null>(null);
 
   const chatRef = useRef(chat);
   chatRef.current = chat;
@@ -103,9 +103,10 @@ function useChatPlayback(
 
             await sleep(350);
             if (!mountedRef.current) return;
-            setBriefVisible(true);
+            // Anchor brief to this specific message — it never moves again
+            setBriefAnchorId((prev) => prev ?? msg.id);
 
-            if (initial) await sleep(420);
+            if (initial) await sleep(900);
           }
         }
       } finally {
@@ -116,7 +117,7 @@ function useChatPlayback(
     void play();
   }, [chat.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { visibleMessages, thinking, streamText, briefVisible };
+  return { visibleMessages, thinking, streamText, briefAnchorId };
 }
 
 // ─── IntakePanel ──────────────────────────────────────────────────────────────
@@ -152,30 +153,9 @@ export default function IntakePanel({
   const phase = useMemo(() => deriveWorkflowPhase(run, ctx), [run, ctx]);
   const stepStatuses = useMemo(() => workflowStepStatuses(run, ctx), [run, ctx]);
 
-  // Merge workflow-injected messages (MFA prompts etc.) into the chat stream
-  const mergedChat = useMemo(() => {
-    const extra: ChatMessage[] = [];
-    const ts = new Date().toISOString();
-    if (phase === "two_factor_required") {
-      extra.push({
-        id: "wf-assist-mfa",
-        role: "assistant",
-        content: mfaChatPrompt(run.questions_for_user),
-        ts,
-      });
-    } else if (phase === "needs_operator_input") {
-      extra.push({
-        id: "wf-assist-input",
-        role: "assistant",
-        content: operatorInputChatPrompt(run.questions_for_user),
-        ts,
-      });
-    }
-    return [...chat, ...extra];
-  }, [chat, phase, run.questions_for_user]);
-
-  // Pass mergedChat so workflow messages also animate through the playback
-  const pb = useChatPlayback(mergedChat, onConfirm);
+  // MFA/operator-input messages are added to `chat` state by App.tsx via
+  // buildRunStopMessage — no extra injection here prevents duplicate messages.
+  const pb = useChatPlayback(chat, onConfirm);
 
   const lastIsUser = pb.visibleMessages.at(-1)?.role === "user";
   const showThinking =
@@ -183,7 +163,7 @@ export default function IntakePanel({
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [pb.visibleMessages.length, pb.thinking, pb.briefVisible]);
+  }, [pb.visibleMessages.length, pb.thinking, pb.briefAnchorId]);
 
   const composerDisabled = bootstrapLoading || chatSending || runLoading;
   const placeholder = runLoading
@@ -202,7 +182,7 @@ export default function IntakePanel({
           streamText={pb.streamText}
           thinking={showThinking}
           briefs={briefs}
-          briefVisible={pb.briefVisible}
+          briefAnchorId={pb.briefAnchorId}
         />
         <div ref={scrollEndRef} />
       </div>
@@ -249,7 +229,7 @@ interface ChatWithBriefProps {
   streamText: string | null;
   thinking: boolean;
   briefs: AgentBrief[];
-  briefVisible: boolean;
+  briefAnchorId: string | null;
 }
 
 function ChatWithBrief({
@@ -257,16 +237,11 @@ function ChatWithBrief({
   streamText,
   thinking,
   briefs,
-  briefVisible,
+  briefAnchorId,
 }: ChatWithBriefProps) {
-  const lastAssistantIdx = visibleMessages.reduce(
-    (last, m, i) => (m.role === "assistant" ? i : last),
-    -1,
-  );
-
   return (
     <>
-      {visibleMessages.map((m, i) => (
+      {visibleMessages.map((m) => (
         <div key={m.id}>
           {m.role === "user" ? (
             <FadeIn>
@@ -275,7 +250,8 @@ function ChatWithBrief({
           ) : (
             <AssistantBubble message={m} />
           )}
-          {i === lastAssistantIdx && briefVisible && (
+          {/* Brief card is pinned to one specific message ID — never re-orders */}
+          {m.id === briefAnchorId && (
             <div className="mt-2">
               <FadeIn>
                 <BriefCard briefs={briefs} />
