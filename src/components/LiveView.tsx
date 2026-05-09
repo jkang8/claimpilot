@@ -31,7 +31,7 @@ export default function LiveView({ session }: { session: KernelSession }) {
               className="relative z-[1] h-full min-h-[160px] w-full border-0"
               referrerPolicy="no-referrer-when-downgrade"
               sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups"
-              allow="clipboard-read; clipboard-write; fullscreen"
+              allow="autoplay; clipboard-read; clipboard-write; fullscreen"
             />
             <div className="absolute bottom-2 right-2 z-[2] rounded-md bg-white/95 px-2 py-1 text-[10px] shadow dark:bg-slate-900/95">
               <a

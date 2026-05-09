@@ -7,6 +7,7 @@ const STOP_LABEL: Record<StoppedReason, string> = {
   needs_user_input: "Paused — needs your input",
   user_canceled: "Canceled by user",
   error: "Stopped — error",
+  dry_run_preview: "Dry run — browser not started",
 };
 
 const STOP_TONE: Record<StoppedReason, string> = {
@@ -16,6 +17,7 @@ const STOP_TONE: Record<StoppedReason, string> = {
   needs_user_input: "amber",
   user_canceled: "slate",
   error: "rose",
+  dry_run_preview: "slate",
 };
 
 export default function RunResultCard({ result }: { result: RunResult }) {

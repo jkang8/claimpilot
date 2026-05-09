@@ -199,22 +199,101 @@ def _log_assistant_messages(response: Any) -> None:
                 log.info("Northstar says: %s", txt.strip())
 
 
+def northstar_assistant_text_chunks(
+    response: Any,
+    *,
+    max_chunks: int = 4,
+    max_chars: int = 900,
+) -> list[str]:
+    """Plain-text from assistant ``message`` items (shown in UI when there is no computer_call)."""
+
+    chunks: list[str] = []
+    for item in getattr(response, "output", None) or []:
+        itype = getattr(item, "type", None)
+        content = getattr(item, "content", None)
+        if isinstance(item, dict):
+            itype = item.get("type", itype)
+            content = item.get("content", content)
+        if itype != "message":
+            continue
+        for block in content or []:
+            if isinstance(block, dict):
+                txt = block.get("text") or ""
+            else:
+                txt = getattr(block, "text", None) or ""
+            stripped = txt.strip()
+            if not stripped:
+                continue
+            if len(stripped) > max_chars:
+                stripped = stripped[: max_chars - 1] + "…"
+            chunks.append(stripped)
+            if len(chunks) >= max_chunks:
+                return chunks
+    return chunks
+
+
+def no_computer_call_questions(response: Any) -> list[str]:
+    """Human-facing lines when Northstar omitted a ``computer_call``."""
+
+    prelude = (
+        "Northstar did not return a browser/computer_use action this turn "
+        "(no computer_call in the API response)."
+    )
+    excerpts = northstar_assistant_text_chunks(response)
+    if excerpts:
+        return [prelude, *excerpts]
+    prelude += " There was no assistant text block on this response."
+    prelude += (
+        " Check server stdout for prior ‘Northstar says:’ logs, "
+        "or enable verbose Responses logging."
+    )
+    return [prelude]
+
+
 def run_browser_cua_loop(
     client: Lightcone,
     brief: AgentBrief,
     *,
     entry_url_override: str | None = None,
-    max_steps: int = 30,
+    max_steps: int = 60,
     model: str = "tzafon.northstar-cua-fast",
     viewport: Viewport | None = None,
     emit: Callable[[str], None] | None = None,
+    kernel_api_key: str | None = None,
 ) -> RunResult:
-    """Spin up Lightcone `"browser"` computer session and run Responses CUA."""
+    """Run CUA: Kernel browser when ``KERNEL_API_KEY`` is configured, else Lightcone hosted."""
 
     vw, vh = viewport or (DISPLAY_WIDTH, DISPLAY_HEIGHT)
     blocked = normalize_fragments(brief.blocked_url_fragments)
 
     emit = emit or log.info
+
+    kk = (kernel_api_key or "").strip()
+    if kk:
+        try:
+            from claimpilot.kernel_browser_cua_loop import run_kernel_browser_cua_loop
+        except ImportError as e:
+            return RunResult(
+                step_count=0,
+                stopped_because="kernel_import_error",
+                fields_touched={},
+                questions_for_user=[
+                    f"Kernel browser path requested but Python package missing: ({e}); "
+                    "run `uv add kernel` and retry.",
+                ],
+            )
+
+        emit("KERNEL_API_KEY set — using Kernel browser (browser_live_view_url) + Northstar")
+        return run_kernel_browser_cua_loop(
+            client,
+            brief,
+            kernel_api_key=kk,
+            entry_url_override=entry_url_override,
+            max_steps=max_steps,
+            model=model,
+            viewport=viewport or (DISPLAY_WIDTH, DISPLAY_HEIGHT),
+            emit=emit,
+        )
 
     steps = 0
     step_log: list[str] = []
@@ -301,12 +380,7 @@ def run_browser_cua_loop(
                         step_count=steps,
                         stopped_because="no_computer_call",
                         fields_touched=touched.copy(),
-                        questions_for_user=[
-                            (
-                                "Northstar responded without requesting more actions — "
-                                "review messages in logs."
-                            ),
-                        ],
+                        questions_for_user=no_computer_call_questions(response),
                     )
 
                 action = getattr(computer_call, "action", None)

@@ -122,7 +122,8 @@ export type StoppedReason =
   | "budget_exhausted"
   | "needs_user_input"
   | "user_canceled"
-  | "error";
+  | "error"
+  | "dry_run_preview";
 
 export interface RunResult {
   run_id: string;

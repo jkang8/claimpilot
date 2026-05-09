@@ -66,7 +66,7 @@ def run_cua(
             "useful when you want a benign smoke URL different from the brief."
         ),
     ),
-    max_steps: int = typer.Option(20, "--max-steps", help="Safety cap on model actions."),
+    max_steps: int = typer.Option(60, "--max-steps", help="Safety cap on model actions."),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -106,6 +106,7 @@ def run_cua(
         entry_url_override=entry_url_override,
         max_steps=max_steps,
         emit=typer.echo,
+        kernel_api_key=(settings.kernel_api_key or "").strip() or None,
     )
     typer.echo(result.model_dump_json(indent=2))
 

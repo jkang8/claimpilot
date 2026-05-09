@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchRunEnvelope } from "./api/dashboard";
 import IntakePanel from "./components/IntakePanel";
 import RunPanel from "./components/RunPanel";
@@ -29,6 +29,9 @@ export default function App() {
   const [bootstrapLoading, setBootstrapLoading] = useState(true);
   const [runLoading, setRunLoading] = useState(false);
 
+  /** Dismiss stale `/api/run` replies (slow bootstrap dry-run vs faster live run). */
+  const fetchGenRef = useRef(0);
+
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
     try {
@@ -40,6 +43,7 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
+    const myGen = ++fetchGenRef.current;
     (async () => {
       setBootstrapLoading(true);
       try {
@@ -47,14 +51,14 @@ export default function App() {
           fixture,
           portal_url: portalUrl,
           dry_run: true,
-          max_steps: 20,
+          max_steps: 60,
         });
-        if (cancelled) return;
+        if (cancelled || myGen !== fetchGenRef.current) return;
         setBrief(env.brief);
         setRun(env.run);
         setLoadError(null);
       } catch (e) {
-        if (!cancelled) {
+        if (!cancelled && myGen === fetchGenRef.current) {
           setLoadError(e instanceof Error ? e.message : "Could not reach ClaimPilot API");
           setBrief(mockBrief);
           setRun(mockResult);
@@ -69,6 +73,7 @@ export default function App() {
   }, [fixture, portalUrl]);
 
   const handleRun = useCallback(async () => {
+    const myGen = ++fetchGenRef.current;
     setRunLoading(true);
     try {
       const entryUrlLive = dryRun
@@ -83,14 +88,17 @@ export default function App() {
         fixture,
         portal_url: portalUrl,
         dry_run: dryRun,
-        max_steps: 20,
+        max_steps: 60,
         entry_url: entryUrlLive,
       });
+      if (myGen !== fetchGenRef.current) return;
       setBrief(env.brief);
       setRun(env.run);
       setLoadError(null);
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : "Run request failed");
+      if (myGen === fetchGenRef.current) {
+        setLoadError(e instanceof Error ? e.message : "Run request failed");
+      }
     } finally {
       setRunLoading(false);
     }

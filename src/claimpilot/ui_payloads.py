@@ -15,15 +15,20 @@ UiStoppedReason = Literal[
     "needs_user_input",
     "user_canceled",
     "error",
+    "dry_run_preview",
 ]
 
 
 def normalize_stopped(rr: RunResult) -> UiStoppedReason:
     s = rr.stopped_because
+    if s == "dry_run_preview":
+        return "dry_run_preview"
     if s.startswith(("submit_gate_blocked", "blocked_entry_url_frag")):
         return "constraint_block"
     if s == "max_steps":
         return "budget_exhausted"
+    if s in ("kernel_import_error",):
+        return "error"
     if s.startswith("fatal:") or s in ("unsupported_action", "action_execution_error"):
         return "error"
     if s in ("model_terminate", "model_answer", "model_done"):
@@ -34,9 +39,21 @@ def normalize_stopped(rr: RunResult) -> UiStoppedReason:
 
 
 def stopped_detail(rr: RunResult) -> str:
+    if rr.stopped_because == "dry_run_preview":
+        return (
+            "The API returned brief + mock run shape only. "
+            "Uncheck “dry run” and click Run browser to start Lightcone (uses API credits)."
+        )
     if rr.questions_for_user:
-        return " ".join(rr.questions_for_user[:2])[:800]
-    return rr.stopped_because
+        base = " ".join(rr.questions_for_user[:2])[:800]
+    else:
+        base = rr.stopped_because
+    if rr.stopped_because == "max_steps":
+        base = (
+            f"{base} You can raise max_steps "
+            "(API default 60, up to 200) if the portal still needs more interactions."
+        )
+    return base[:900]
 
 
 def _pick_from_endpoints(ep: dict[str, str], *keys: str) -> str:
@@ -241,14 +258,9 @@ def dry_run_placeholder(
 ) -> dict[str, Any]:
     rr = RunResult(
         step_count=0,
-        stopped_because="no_computer_call",
+        stopped_because="dry_run_preview",
         fields_touched={},
-        questions_for_user=[
-            (
-                "Dry run — no browser session started. "
-                "Use Run browser to execute CUA (uses API credits)."
-            ),
-        ],
+        questions_for_user=[],
         session_id=None,
         session_endpoints=None,
         step_events=[],

@@ -35,3 +35,4 @@ def test_post_run_dry_shape() -> None:
     body = r.json()
     assert "brief" in body and "run" in body
     assert body["run"]["step_count"] == 0
+    assert body["run"]["stopped_because"] == "dry_run_preview"

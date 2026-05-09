@@ -49,7 +49,7 @@ class BriefRequest(BaseModel):
 
 class RunRequest(BriefRequest):
     entry_url: str | None = Field(None, description="Override initial navigation URL only.")
-    max_steps: int = Field(20, ge=1, le=200)
+    max_steps: int = Field(60, ge=1, le=200)
     dry_run: bool = Field(True, description="If true, build brief without starting Lightcone.")
 
 
@@ -105,11 +105,13 @@ def post_run(body: RunRequest) -> dict[str, Any]:
     from tzafon import Lightcone
 
     client = Lightcone(api_key=key)
+    kk = (settings.kernel_api_key or "").strip() or None
     rr = run_browser_cua_loop(
         client,
         brief,
         entry_url_override=body.entry_url,
         max_steps=body.max_steps,
+        kernel_api_key=kk,
     )
 
     return {
@@ -119,9 +121,30 @@ def post_run(body: RunRequest) -> dict[str, Any]:
 
 
 def run() -> None:
+    """Serve the API with optional dev auto-reload (watches ``src``)."""
+
+    import os
+
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=8799)
+    host = os.environ.get("CLAIMPILOT_API_HOST", "127.0.0.1").strip()
+    port = int(os.environ.get("CLAIMPILOT_API_PORT", "8799"))
+    _reload_raw = os.environ.get("CLAIMPILOT_API_RELOAD", "true").strip().lower()
+    reload_flag = _reload_raw in {"1", "true", "yes", "on"}
+
+    watch = REPO_ROOT / "src"
+
+    if reload_flag:
+        uvicorn.run(
+            "claimpilot.api.main:app",
+            host=host,
+            port=port,
+            reload=True,
+            reload_dirs=[str(watch)],
+        )
+        return
+
+    uvicorn.run(app, host=host, port=port)
 
 
 if __name__ == "__main__":

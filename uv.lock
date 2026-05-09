@@ -48,6 +48,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
+    { name = "kernel" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "typer" },
@@ -71,6 +72,7 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.115" },
     { name = "fastapi", marker = "extra == 'dev'", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "kernel", specifier = ">=0.52" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pydantic-settings", specifier = ">=2.2" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
@@ -217,6 +219,23 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/72/34/14ca021ce8e5dfedc35312d08ba8bf51fdd999c576889fc2c24cb97f4f10/iniconfig-2.3.0.tar.gz", hash = "sha256:c76315c77db068650d49c5b56314774a7804df16fee4402c1f19d6d15d8c4730", size = 20503, upload-time = "2025-10-18T21:55:43.219Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0-py3-none-any.whl", hash = "sha256:f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12", size = 7484, upload-time = "2025-10-18T21:55:41.639Z" },
+]
+
+[[package]]
+name = "kernel"
+version = "0.52.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "distro" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "sniffio" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/59/2e/40582bcaf376c8e732262a37300df181a7448bbd83d69a437de65d4ae48d/kernel-0.52.0.tar.gz", hash = "sha256:6de697a7863249ee55dae786ea5b82b75db2e347e5498487b78d3025cb2627b1", size = 219778, upload-time = "2026-04-29T15:35:54.488Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d0/84/632f179bc19037b311c28ea3260736a91afff158052edde46247184898f2/kernel-0.52.0-py3-none-any.whl", hash = "sha256:8d8f64d0ff00236bd4ee2ffbcdfde6ce1870c795e9e576fa38e515b6a5c780d9", size = 255311, upload-time = "2026-04-29T15:35:52.961Z" },
 ]
 
 [[package]]
