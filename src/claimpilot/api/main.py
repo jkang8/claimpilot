@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from claimpilot.brief import build_agent_brief
-from claimpilot.config import Settings
+from claimpilot.config import Settings, cua_portal_credentials_kwargs, kernel_browser_run_kwargs
 from claimpilot.contracts import AgentBrief
 from claimpilot.cua_loop import run_browser_cua_loop
 from claimpilot.personas import load_persona_fixture
@@ -93,10 +93,13 @@ class RunRequest(BriefRequest):
 def health() -> dict[str, Any]:
     settings = Settings()
     tz = bool((settings.tzafon_api_key or "").strip())
+    kprof = bool((settings.kernel_browser_profile or "").strip())
     return {
         "status": "ok",
         "simulate_browser": _simulate_browser_requested(),
         "tzafon_configured": tz,
+        "kernel_profile_configured": kprof,
+        "kernel_browser_timeout_seconds": settings.kernel_browser_timeout_seconds,
     }
 
 
@@ -189,7 +192,12 @@ def post_run(body: RunRequest) -> dict[str, Any]:
     if sim and not key:
         embed_url = _public_api_base() + "/api/demo/embed"
         rr = simulated_demo_run(embed_page_url=embed_url)
-        payload_run = run_result_ui(rr=rr, brief_id=brief_id, run_id=run_id)
+        payload_run = run_result_ui(
+            rr=rr,
+            brief_id=brief_id,
+            run_id=run_id,
+            session_timeout_seconds=settings.kernel_browser_timeout_seconds,
+        )
         return {"brief": payload_brief, "run": payload_run}
 
     if not key:
@@ -204,18 +212,23 @@ def post_run(body: RunRequest) -> dict[str, Any]:
     from tzafon import Lightcone
 
     client = Lightcone(api_key=key)
-    kk = (settings.kernel_api_key or "").strip() or None
     rr = run_browser_cua_loop(
         client,
         brief,
         entry_url_override=body.entry_url,
         max_steps=body.max_steps,
-        kernel_api_key=kk,
+        **kernel_browser_run_kwargs(settings),
+        **cua_portal_credentials_kwargs(settings),
     )
 
     return {
         "brief": payload_brief,
-        "run": run_result_ui(rr=rr, brief_id=brief_id, run_id=run_id),
+        "run": run_result_ui(
+            rr=rr,
+            brief_id=brief_id,
+            run_id=run_id,
+            session_timeout_seconds=settings.kernel_browser_timeout_seconds,
+        ),
     }
 
 
@@ -246,13 +259,19 @@ async def post_run_stream(body: RunRequest) -> StreamingResponse:
                     "session": kernel_session_payload(
                         session_id=rr.session_id or "sim",
                         endpoints=dict(rr.session_endpoints or {}),
+                        timeout_seconds=settings.kernel_browser_timeout_seconds,
                     ),
                 },
             )
             for row in rr.trace_events:
                 await asyncio.sleep(0.05)
                 yield _nd_stream({"phase": "trace", "event": row})
-            payload_run = run_result_ui(rr=rr, brief_id=brief_id, run_id=run_id)
+            payload_run = run_result_ui(
+                rr=rr,
+                brief_id=brief_id,
+                run_id=run_id,
+                session_timeout_seconds=settings.kernel_browser_timeout_seconds,
+            )
             yield _nd_stream({"phase": "final", "brief": payload_brief, "run": payload_run})
             return
 
@@ -273,8 +292,6 @@ async def post_run_stream(body: RunRequest) -> StreamingResponse:
 
         q: queue.Queue[tuple[str, Any]] = queue.Queue()
 
-        kk = (settings.kernel_api_key or "").strip() or None
-
         def worker() -> None:
             def sink(row: dict[str, Any]) -> None:
                 q.put(("trace", row))
@@ -286,6 +303,7 @@ async def post_run_stream(body: RunRequest) -> StreamingResponse:
                         kernel_session_payload(
                             session_id=(sid if sid else "session"),
                             endpoints=dict(eps or {}),
+                            timeout_seconds=settings.kernel_browser_timeout_seconds,
                         ),
                     ),
                 )
@@ -298,9 +316,10 @@ async def post_run_stream(body: RunRequest) -> StreamingResponse:
                     brief,
                     entry_url_override=body.entry_url,
                     max_steps=body.max_steps,
-                    kernel_api_key=kk,
                     trace_sink=sink,
                     session_sink=session_ready,
+                    **kernel_browser_run_kwargs(settings),
+                    **cua_portal_credentials_kwargs(settings),
                 )
                 q.put(("done", rr_inner))
             except Exception as exc:  # noqa: BLE001
@@ -316,7 +335,12 @@ async def post_run_stream(body: RunRequest) -> StreamingResponse:
                 yield _nd_stream({"phase": "session", "session": payload})
             elif kind == "done":
                 rr_done = payload
-                payload_run = run_result_ui(rr=rr_done, brief_id=brief_id, run_id=run_id)
+                payload_run = run_result_ui(
+                    rr=rr_done,
+                    brief_id=brief_id,
+                    run_id=run_id,
+                    session_timeout_seconds=settings.kernel_browser_timeout_seconds,
+                )
                 yield _nd_stream({"phase": "final", "brief": payload_brief, "run": payload_run})
                 return
             elif kind == "fail":

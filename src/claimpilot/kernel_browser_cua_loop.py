@@ -25,6 +25,7 @@ from claimpilot.cua_loop import (
     Viewport,
     _run_browser_cua_iteration,
 )
+from claimpilot.kernel_playwright_login import run_playwright_login_seed
 
 log = logging.getLogger(__name__)
 
@@ -306,6 +307,34 @@ class KernelBrowserPort:
             viewport=self._viewport,
         )
 
+    def try_playwright_seed_login(
+        self,
+        username: str,
+        password: str,
+        emit: Callable[[str], None],
+        *,
+        enabled: bool,
+    ) -> bool:
+        """Fill login via Kernel ``playwright.execute`` (BenefitsCal ``model`` locators)."""
+
+        if not enabled:
+            return False
+        emit("playwright seed: locator-based login (Kernel execute)")
+        out = run_playwright_login_seed(
+            playwright_execute=self._kernel.browsers.playwright.execute,
+            browser_id=self._browser_id,
+            username=username,
+            password=password,
+        )
+        ok = bool(out.get("ok"))
+        step = str(out.get("step", ""))
+        err = str(out.get("err", ""))[:400]
+        if err:
+            emit(f"playwright seed: ok={ok} step={step!r} err={err!r}")
+        else:
+            emit(f"playwright seed: ok={ok} step={step!r}")
+        return ok
+
 
 def run_kernel_browser_cua_loop(
     client: Lightcone,
@@ -319,6 +348,12 @@ def run_kernel_browser_cua_loop(
     emit: Callable[[str], None] | None = None,
     trace_sink: TraceSink = None,
     session_sink: SessionSink = None,
+    kernel_browser_profile: str | None = None,
+    kernel_profile_save_changes: bool = False,
+    kernel_browser_timeout_seconds: int = 7200,
+    portal_login_username: str | None = None,
+    portal_login_password: str | None = None,
+    playwright_seed_login: bool = True,
 ) -> RunResult:
     """Northstar CUA loop on a Kernel browser (same iteration as hosted Lightcone)."""
 
@@ -332,12 +367,27 @@ def run_kernel_browser_cua_loop(
 
     kernel_client = Kernel(api_key=kernel_api_key.strip())
 
-    try:
-        created = kernel_client.browsers.create(
-            stealth=True,
-            headless=False,
-            viewport={"width": vw, "height": vh},
+    profile_name = (kernel_browser_profile or "").strip()
+    browser_kwargs: dict[str, Any] = {
+        "stealth": True,
+        "headless": False,
+        "viewport": {"width": vw, "height": vh},
+        "timeout_seconds": kernel_browser_timeout_seconds,
+    }
+    emit(f"kernel browser timeout_seconds={kernel_browser_timeout_seconds}")
+    if profile_name:
+        browser_kwargs["profile"] = {
+            "name": profile_name,
+            "save_changes": kernel_profile_save_changes,
+        }
+        emit(
+            f"kernel browser profile {profile_name!r} "
+            f"(save_changes={kernel_profile_save_changes}) — "
+            "reuse this name after logging in once to stay signed in across runs."
         )
+
+    try:
+        created = kernel_client.browsers.create(**browser_kwargs)
         sid = created.session_id
         endpoints = _endpoints_from_kernel_browser_create(created)
 
@@ -354,6 +404,9 @@ def run_kernel_browser_cua_loop(
             emit=emit,
             trace_sink=trace_sink,
             session_sink=session_sink,
+            portal_login_username=portal_login_username,
+            portal_login_password=portal_login_password,
+            playwright_seed_login=playwright_seed_login,
         )
 
     except Exception as e:  # noqa: BLE001

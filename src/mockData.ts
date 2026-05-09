@@ -70,7 +70,7 @@ export const mockSession: KernelSession = {
   live_view_url: "",
   replay_url: "https://browser.kernel.io/replay/kbs_01HXY2B4QF.mp4",
   stealth: true,
-  timeout_seconds: 3600,
+  timeout_seconds: 7200,
   started_at: "2026-05-09T15:21:55Z",
 };
 

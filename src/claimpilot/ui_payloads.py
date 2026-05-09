@@ -94,7 +94,7 @@ def kernel_session_payload(
     session_id: str,
     endpoints: dict[str, str] | None,
     stealth: bool = False,
-    timeout_seconds: int = 3600,
+    timeout_seconds: int = 7200,
 ) -> dict[str, Any]:
     ep = dict(endpoints or {})
     live = _pick_from_endpoints(
@@ -253,9 +253,14 @@ def run_result_ui(
     rr: RunResult,
     brief_id: str,
     run_id: str,
+    session_timeout_seconds: int = 7200,
 ) -> dict[str, Any]:
     sid = rr.session_id or f"dry_{uuid.uuid4().hex[:12]}"
-    ks = kernel_session_payload(session_id=sid, endpoints=rr.session_endpoints)
+    ks = kernel_session_payload(
+        session_id=sid,
+        endpoints=rr.session_endpoints,
+        timeout_seconds=session_timeout_seconds,
+    )
     if rr.trace_events:
         trace = list(rr.trace_events)
     else:
