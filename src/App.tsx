@@ -3,12 +3,69 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchRunEnvelope, streamRunEnvelope } from "./api/dashboard";
 import IntakePanel from "./components/IntakePanel";
 import RunPanel from "./components/RunPanel";
-import { mockBrief, mockChat, skeletonRunResult } from "./mockData";
-import type { AgentBrief, ChatMessage, RunResult } from "./types";
+import { mockBriefs, mockChat, skeletonRunResult } from "./mockData";
+import type { AgentBrief, ChatMessage, RunResult, StoppedReason } from "./types";
 
 type Theme = "light" | "dark";
 
 const DEFAULT_FIXTURE = "oakland_snap";
+
+// Stop reasons that generate no chat message (silent/internal states).
+const SILENT_REASONS: StoppedReason[] = [
+  "dry_run_preview",
+  "simulated_browser",
+  "streaming_live",
+  "user_canceled",
+];
+
+function buildRunStopMessage(run: RunResult): string | null {
+  const { stopped_because, stopped_detail, questions_for_user, step_count } = run;
+  if (SILENT_REASONS.includes(stopped_because)) return null;
+
+  const withQuestions = (intro: string[]) => {
+    if (questions_for_user.length === 0) return intro.join("\n");
+    return [
+      ...intro,
+      "",
+      "Before you continue, please check:",
+      ...questions_for_user.map((q) => `• ${q}`),
+    ].join("\n");
+  };
+
+  switch (stopped_because) {
+    case "review_screen_reached":
+      return withQuestions([
+        "I've reached the review screen and stopped — the hard constraint blocks final submit.",
+        "",
+        stopped_detail,
+      ]);
+    case "needs_user_input":
+      return [
+        "I've paused and need your input before I can continue:",
+        "",
+        ...questions_for_user.map((q) => `• ${q}`),
+        "",
+        "Reply below and I'll pick up from here.",
+      ].join("\n");
+    case "budget_exhausted":
+      return withQuestions([
+        `I hit the step limit (${step_count} steps) before finishing — some fields may still be empty.`,
+        stopped_detail ? `\n${stopped_detail}` : "",
+      ].filter(Boolean));
+    case "constraint_block":
+      return withQuestions([
+        "I stopped because a hard constraint was triggered.",
+        stopped_detail ? `\n${stopped_detail}` : "",
+      ].filter(Boolean));
+    case "error":
+      return [
+        "Something went wrong during the run.",
+        stopped_detail || "Please try again or check the trace log.",
+      ].join("\n\n");
+    default:
+      return null;
+  }
+}
 
 function readInitialTheme(): Theme {
   if (typeof document !== "undefined" && document.documentElement.classList.contains("dark")) {
@@ -20,9 +77,10 @@ function readInitialTheme(): Theme {
 export default function App() {
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
 
-  const [brief, setBrief] = useState<AgentBrief>(mockBrief);
+  const [briefs, setBriefs] = useState<AgentBrief[]>(mockBriefs);
   const [run, setRun] = useState<RunResult>(skeletonRunResult);
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>(mockChat);
+  const [browserRevealed, setBrowserRevealed] = useState(false);
   const [fixture] = useState(DEFAULT_FIXTURE);
   const [portalUrl] = useState<string | null>(null);
 
@@ -61,7 +119,7 @@ export default function App() {
           max_steps: 10,
         });
         if (cancelled || myGen !== fetchGenRef.current) return;
-        setBrief(env.brief);
+        setBriefs([env.brief]);
         setRun(env.run);
         setChatHistory(mockChat);
         surfacedRunRef.current = null;
@@ -69,7 +127,7 @@ export default function App() {
       } catch (e) {
         if (!cancelled && myGen === fetchGenRef.current) {
           setLoadError(e instanceof Error ? e.message : "Could not reach ClaimPilot API");
-          setBrief(mockBrief);
+          setBriefs(mockBriefs);
           setRun(skeletonRunResult);
           setChatHistory(mockChat);
           surfacedRunRef.current = null;
@@ -83,31 +141,21 @@ export default function App() {
     };
   }, [fixture, portalUrl]);
 
-  /** Push agent questions into chat when a run pauses needing user input. */
+  /** Push a bot message into chat for any actionable run stop. */
   useEffect(() => {
-    if (
-      run.stopped_because === "needs_user_input" &&
-      run.questions_for_user.length > 0 &&
-      surfacedRunRef.current !== run.run_id
-    ) {
-      surfacedRunRef.current = run.run_id;
-      const body = [
-        "I've paused and need your input before I can continue:",
-        "",
-        ...run.questions_for_user.map((q) => `• ${q}`),
-        "",
-        "Reply below and I'll pick up from here.",
-      ].join("\n");
-      setChatHistory((prev) => [
-        ...prev,
-        {
-          id: `agent_q_${run.run_id}`,
-          role: "assistant" as const,
-          content: body,
-          ts: new Date().toISOString(),
-        },
-      ]);
-    }
+    if (surfacedRunRef.current === run.run_id) return;
+    const body = buildRunStopMessage(run);
+    if (!body) return;
+    surfacedRunRef.current = run.run_id;
+    setChatHistory((prev) => [
+      ...prev,
+      {
+        id: `agent_stop_${run.run_id}`,
+        role: "assistant" as const,
+        content: body,
+        ts: new Date().toISOString(),
+      },
+    ]);
   }, [run]);
 
   const fireRun = useCallback(
@@ -148,7 +196,7 @@ export default function App() {
             signal: ac.signal,
             onStart: (snap) => {
               if (myGen !== fetchGenRef.current) return;
-              setBrief(snap.brief);
+              setBriefs([snap.brief]);
               setRun(snap.run);
               setLoadError(null);
             },
@@ -164,7 +212,7 @@ export default function App() {
         }
 
         if (myGen !== fetchGenRef.current) return;
-        setBrief(env.brief);
+        setBriefs([env.brief]);
         setRun(env.run);
         setLoadError(null);
       } catch (e) {
@@ -181,8 +229,11 @@ export default function App() {
 
   const handleRun = useCallback(() => fireRun(), [fireRun]);
 
+  const handleConfirm = useCallback(() => setBrowserRevealed(true), []);
+
   const handleSend = useCallback(
     (text: string) => {
+      setBrowserRevealed(true);
       setChatHistory((prev) => [
         ...prev,
         {
@@ -208,8 +259,9 @@ export default function App() {
       <main className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-[minmax(240px,340px)_1fr]">
         <IntakePanel
           chat={chatHistory}
-          brief={brief}
+          briefs={briefs}
           onSend={handleSend}
+          onConfirm={handleConfirm}
           disabled={runLoading}
         />
         <RunPanel
@@ -219,6 +271,7 @@ export default function App() {
           bootstrapLoading={bootstrapLoading}
           loadError={loadError}
           onRun={handleRun}
+          browserRevealed={browserRevealed}
         />
       </main>
     </div>

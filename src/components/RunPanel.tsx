@@ -12,6 +12,7 @@ interface Props {
   bootstrapLoading?: boolean;
   loadError?: string | null;
   onRun: () => void | Promise<void>;
+  browserRevealed?: boolean;
 }
 
 export default function RunPanel({
@@ -21,6 +22,7 @@ export default function RunPanel({
   bootstrapLoading = false,
   loadError,
   onRun,
+  browserRevealed = false,
 }: Props) {
   const agentActing = runLoading && !bootstrapLoading;
 
@@ -107,9 +109,20 @@ export default function RunPanel({
         </div>
       ) : null}
 
-      {/* Right column: live view (auto), trace (1fr), result (20%) */}
+      {/* Right column: live view (collapses until confirmed), trace (1fr), result (20%) */}
       <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)_20%]">
-        <div className="border-b border-[var(--glass-1-border)] px-4 pb-3 pt-2.5">
+        {/* LiveView expands when the user confirms a program */}
+        <div
+          className="overflow-hidden border-b border-[var(--glass-1-border)] px-4"
+          style={{
+            maxHeight: browserRevealed ? 400 : 0,
+            paddingTop: browserRevealed ? 10 : 0,
+            paddingBottom: browserRevealed ? 12 : 0,
+            opacity: browserRevealed ? 1 : 0,
+            transition:
+              "max-height 0.55s cubic-bezier(0.4,0,0.2,1), opacity 0.4s ease, padding 0.55s cubic-bezier(0.4,0,0.2,1)",
+          }}
+        >
           <LiveView session={result.session} />
         </div>
 
