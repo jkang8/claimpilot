@@ -85,8 +85,11 @@ class BriefRequest(BaseModel):
 
 class RunRequest(BriefRequest):
     entry_url: str | None = Field(None, description="Override initial navigation URL only.")
-    max_steps: int = Field(60, ge=1, le=200)
+    max_steps: int = Field(10, ge=1, le=200)
     dry_run: bool = Field(True, description="If true, build brief without starting Lightcone.")
+    user_answers: dict[str, str] | None = Field(
+        None, description="User replies from a prior paused run, folded into the next brief."
+    )
 
 
 @app.get("/api/health")
@@ -149,7 +152,11 @@ def _bundle_for_run(body: RunRequest) -> tuple[AgentBrief, str, str, dict[str, A
 
     path = resolve_fixture(body.fixture)
     persona = load_persona_fixture(path)
-    brief = build_agent_brief(persona, portal_entry_url=body.portal_url)
+    brief = build_agent_brief(
+        persona,
+        portal_entry_url=body.portal_url,
+        user_answers=body.user_answers or {},
+    )
     brief_id = f"brf_{uuid.uuid4().hex[:12]}"
     run_id = f"run_{uuid.uuid4().hex[:12]}"
     goal = body.portal_url or (str(brief.goal_entry_url) if brief.goal_entry_url else "")
@@ -169,7 +176,11 @@ def _nd_stream(obj: Any) -> bytes:
 def post_brief(body: BriefRequest) -> dict[str, Any]:
     path = resolve_fixture(body.fixture)
     persona = load_persona_fixture(path)
-    brief = build_agent_brief(persona, portal_entry_url=body.portal_url)
+    brief = build_agent_brief(
+        persona,
+        portal_entry_url=body.portal_url,
+        user_answers=body.user_answers or {},
+    )
     brief_id = f"brf_{uuid.uuid4().hex[:12]}"
     goal = body.portal_url or (str(brief.goal_entry_url) if brief.goal_entry_url else "")
     if not goal.strip():

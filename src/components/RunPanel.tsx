@@ -8,25 +8,21 @@ import RunResultCard from "./RunResultCard";
 interface Props {
   result: RunResult;
   fixture: string;
-  dryRun: boolean;
   runLoading: boolean;
   bootstrapLoading?: boolean;
   loadError?: string | null;
-  onDryRunChange: (value: boolean) => void;
   onRun: () => void | Promise<void>;
 }
 
 export default function RunPanel({
   result,
   fixture,
-  dryRun,
   runLoading,
   bootstrapLoading = false,
   loadError,
-  onDryRunChange,
   onRun,
 }: Props) {
-  const agentActing = runLoading && !dryRun && !bootstrapLoading;
+  const agentActing = runLoading && !bootstrapLoading;
 
   return (
     <section className="flex min-h-0 flex-col bg-white/10 dark:bg-slate-950/10">
@@ -54,29 +50,14 @@ export default function RunPanel({
               {counts(result.trace)}
             </span>
           </span>
-          <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--glass-2-border)] bg-white/40 px-1.5 py-0.5 backdrop-blur-sm dark:bg-slate-800/30">
-            <input
-              type="checkbox"
-              checked={dryRun}
-              onChange={(e) => onDryRunChange(e.target.checked)}
-              className="rounded border-slate-300 accent-[var(--cp-accent)] dark:border-slate-600"
-            />
-            <span>dry run</span>
-          </label>
           <button
             type="button"
             onClick={() => void onRun()}
             disabled={runLoading}
             title={bootstrapLoading ? "Waiting for initial API sync…" : undefined}
-            className="rounded-md border border-indigo-400/40 bg-indigo-600 px-2.5 py-0.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-60 dark:border-indigo-500/30 dark:bg-indigo-600/90 dark:hover:bg-indigo-500/90"
+            className="cp-gradient rounded-md px-2.5 py-0.5 font-medium text-white shadow-sm hover:opacity-90 disabled:opacity-50"
           >
-            {runLoading ? (
-              <span>{dryRun ? "Refreshing…" : "Running Lightcone… (can take minutes)"}</span>
-            ) : dryRun ? (
-              "Refresh run"
-            ) : (
-              "Run browser"
-            )}
+            {runLoading ? "Running…" : "Run browser"}
           </button>
           <a
             href={result.session.replay_url}

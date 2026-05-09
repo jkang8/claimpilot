@@ -64,6 +64,10 @@ class AgentBrief(BaseModel):
         ),
     )
     unknown_field_policy: UnknownFieldPolicy = "pause"
+    user_answers: dict[str, str] = Field(
+        default_factory=dict,
+        description="User-provided answers from a prior paused run (label → answer).",
+    )
     blocked_url_fragments: list[str] = Field(
         default_factory=list,
         description=(

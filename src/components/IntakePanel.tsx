@@ -1,27 +1,49 @@
-import { EyeOff } from "lucide-react";
+import { Bot, EyeOff } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { AgentBrief, ChatMessage } from "../types";
 
 interface Props {
   chat: ChatMessage[];
   brief: AgentBrief;
+  onSend: (text: string) => void;
+  disabled?: boolean;
 }
 
-export default function IntakePanel({ chat, brief }: Props) {
+export default function IntakePanel({ chat, brief, onSend, disabled = false }: Props) {
+  const scrollEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chat]);
+
   return (
     <aside className="flex min-h-0 flex-col border-r border-[var(--glass-1-border)] bg-white/20 dark:bg-slate-950/20">
       <SectionHeader title="Intake" subtitle="Conversation → brief" />
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
-        <div className="flex flex-col gap-2">
-          {chat.map((m) => (
-            <Message key={m.id} message={m} />
-          ))}
-        </div>
-
-        <BriefCard brief={brief} />
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+        <ChatWithBrief chat={chat} brief={brief} />
+        <div ref={scrollEndRef} />
       </div>
 
-      <Composer />
+      <Composer onSend={onSend} disabled={disabled} />
     </aside>
+  );
+}
+
+function ChatWithBrief({ chat, brief }: { chat: ChatMessage[]; brief: AgentBrief }) {
+  const briefAfter = chat.reduce((last, m, i) => m.role === "assistant" ? i : last, -1);
+  return (
+    <>
+      {chat.map((m, i) => (
+        <div key={m.id}>
+          <Message message={m} />
+          {i === briefAfter && (
+            <div className="mt-2">
+              <BriefCard brief={brief} />
+            </div>
+          )}
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -44,15 +66,23 @@ function SectionHeader({
 
 function Message({ message }: { message: ChatMessage }) {
   const isUser = message.role === "user";
+
+  if (isUser) {
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-white/70 px-3 py-1.5 text-[12px] leading-relaxed text-slate-900 ring-1 ring-inset ring-slate-200/60 backdrop-blur-sm dark:bg-slate-800/50 dark:text-slate-100 dark:ring-slate-700/40">
+          {message.content}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
-      <div
-        className={`max-w-[85%] rounded-2xl px-3 py-1.5 text-[12px] leading-relaxed ${
-          isUser
-            ? "bg-indigo-500 text-white dark:bg-indigo-500/90"
-            : "bg-white/60 text-slate-900 backdrop-blur-sm dark:bg-slate-800/50 dark:text-slate-100"
-        }`}
-      >
+    <div className="flex items-start gap-1.5">
+      <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--cp-accent)]/12 ring-1 ring-inset ring-[var(--cp-accent)]/25">
+        <Bot size={11} className="text-[var(--cp-accent)]" />
+      </div>
+      <div className="cp-gradient-tint max-w-[85%] whitespace-pre-wrap rounded-2xl px-3 py-1.5 text-[12px] leading-relaxed text-slate-800 dark:text-slate-100">
         {message.content}
       </div>
     </div>
@@ -166,17 +196,51 @@ function RedactionBar() {
   );
 }
 
-function Composer() {
+function Composer({
+  onSend,
+  disabled,
+}: {
+  onSend: (text: string) => void;
+  disabled: boolean;
+}) {
+  const [text, setText] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const submit = () => {
+    const trimmed = text.trim();
+    if (!trimmed || disabled) return;
+    onSend(trimmed);
+    setText("");
+    textareaRef.current?.focus();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
+  };
+
   return (
     <div className="border-t border-[var(--glass-1-border)] bg-white/30 p-2.5 backdrop-blur-sm dark:bg-slate-900/30">
       <div className="flex items-end gap-2 rounded-lg border border-[var(--glass-2-border)] bg-white/60 px-2.5 py-1.5 focus-within:border-[var(--cp-accent)] dark:bg-slate-950/60">
         <textarea
+          ref={textareaRef}
           rows={1}
-          placeholder="Ask a follow-up…"
-          className="flex-1 resize-none bg-transparent text-[12px] text-slate-900 placeholder:text-slate-500 focus:outline-none dark:text-slate-100"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={disabled ? "Agent is running…" : "Ask a follow-up or answer questions above…"}
+          disabled={disabled}
+          className="flex-1 resize-none bg-transparent text-[12px] text-slate-900 placeholder:text-slate-400 focus:outline-none disabled:opacity-50 dark:text-slate-100 dark:placeholder:text-slate-600"
         />
-        <button className="rounded-md bg-indigo-500 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-400 dark:bg-indigo-600 dark:hover:bg-indigo-500">
-          Send
+        <button
+          type="button"
+          onClick={submit}
+          disabled={disabled || !text.trim()}
+          className="cp-gradient-tint rounded-md px-2.5 py-1 text-[11px] font-medium text-slate-800 disabled:opacity-40 dark:text-slate-100"
+        >
+          {disabled ? "…" : "Send"}
         </button>
       </div>
       <p className="mt-1.5 px-1 text-[9.5px] leading-relaxed text-slate-500">

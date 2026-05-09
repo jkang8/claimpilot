@@ -33,6 +33,7 @@ export async function fetchRunEnvelope(body: {
   entry_url?: string | null;
   max_steps?: number;
   dry_run: boolean;
+  user_answers?: Record<string, string>;
 }): Promise<RunEnvelope> {
   /** Always send dry_run explicitly — backend defaults missing field to ``true``. */
   const payload = {
@@ -41,6 +42,7 @@ export async function fetchRunEnvelope(body: {
     max_steps: body.max_steps ?? 60,
     portal_url: body.portal_url ?? null,
     entry_url: body.entry_url ?? null,
+    user_answers: body.user_answers ?? null,
   };
   const r = await fetch("/api/run", {
     method: "POST",
@@ -61,6 +63,7 @@ export async function streamRunEnvelope(
     entry_url?: string | null;
     max_steps?: number;
     dry_run: boolean;
+    user_answers?: Record<string, string>;
   },
   opts?: {
     signal?: AbortSignal;
@@ -75,6 +78,7 @@ export async function streamRunEnvelope(
     max_steps: body.max_steps ?? 60,
     portal_url: body.portal_url ?? null,
     entry_url: body.entry_url ?? null,
+    user_answers: body.user_answers ?? null,
   };
 
   const r = await fetch("/api/run/stream", {
