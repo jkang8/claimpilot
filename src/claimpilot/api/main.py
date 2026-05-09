@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import queue
 import threading
@@ -41,6 +42,17 @@ from claimpilot.ui_payloads import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+_portal_debug_log = logging.getLogger("claimpilot.portal_debug")
+
+
+def _portal_debug_blob(event: str, **fields: Any) -> dict[str, Any]:
+    """Single structured object for terminal + optional MFA response ``_debug`` copy-paste."""
+
+    payload = {"event": event, **fields}
+    _portal_debug_log.info("PORTAL_DEBUG %s", json.dumps(payload, default=str))
+    return payload
+
 
 app = FastAPI(title="ClaimPilot API", version="0.1.0")
 app.add_middleware(
@@ -272,6 +284,7 @@ def post_run(body: RunRequest) -> dict[str, Any]:
 def post_session_mfa(body: SessionMfaRequest) -> dict[str, Any]:
     """Fill BenefitsCal ``#securityQ`` and click ``#nextBtn`` for a held Kernel browser (local demo)."""
 
+    settings = Settings()
     sid = body.session_id.strip()
     if not sid:
         raise HTTPException(status_code=400, detail="session_id required")
@@ -320,8 +333,8 @@ def post_session_mfa(body: SessionMfaRequest) -> dict[str, Any]:
     interstitial_actions = interstitial_out.get("actions") or []
     interstitial_touched = bool(interstitial_actions)
     resume_hint = (
-        " The app will resume Northstar on this live session automatically; you can also "
-        "click **Run browser** if needed."
+        " Click **Run browser** to resume Northstar on this same live session "
+        "(the MFA request already advanced the portal via Playwright)."
     )
     if apply_landed:
         detail = (
@@ -339,7 +352,7 @@ def post_session_mfa(body: SessionMfaRequest) -> dict[str, Any]:
             + (f" (dashboard gate: {dash_via})" if dash_via else "")
             + resume_hint
         )
-    return {
+    result: dict[str, Any] = {
         "ok": True,
         "step": out.get("step"),
         "browser_alive": True,
@@ -363,6 +376,18 @@ def post_session_mfa(body: SessionMfaRequest) -> dict[str, Any]:
         },
         "detail": detail,
     }
+    if settings.debug_portal:
+        dbg = _portal_debug_blob(
+            "mfa_handoff_complete",
+            session_id=sid,
+            kernel_browser_id=held.browser_id,
+            mfa_submit_step=out.get("step"),
+            terms=dict(terms_out),
+            dashboard=dict(dashboard_out),
+            apply_interstitial=dict(interstitial_out),
+        )
+        result["_debug"] = dbg
+    return result
 
 
 @app.post("/api/run/stream")
@@ -444,17 +469,33 @@ async def post_run_stream(body: RunRequest) -> StreamingResponse:
             try:
                 from tzafon import Lightcone
 
+                resume_raw = (body.resume_kernel_session_id or "").strip() or None
+                if settings.debug_portal:
+                    _portal_debug_blob(
+                        "run_stream_worker_start",
+                        resume_kernel_session_id=resume_raw,
+                        entry_url=(body.entry_url or "")[:240] or None,
+                        max_steps=body.max_steps,
+                        fixture_id=body.fixture,
+                    )
                 rr_inner = run_browser_cua_loop(
                     Lightcone(api_key=key),
                     brief,
                     entry_url_override=body.entry_url,
                     max_steps=body.max_steps,
-                    resume_kernel_session_id=(body.resume_kernel_session_id or "").strip() or None,
+                    resume_kernel_session_id=resume_raw,
                     trace_sink=sink,
                     session_sink=session_ready,
                     **kernel_browser_run_kwargs(settings),
                     **cua_portal_credentials_kwargs(settings),
                 )
+                if settings.debug_portal:
+                    _portal_debug_blob(
+                        "run_stream_worker_done",
+                        stopped_because=rr_inner.stopped_because,
+                        session_id=rr_inner.session_id,
+                        step_count=rr_inner.step_count,
+                    )
                 q.put(("done", rr_inner))
             except Exception as exc:  # noqa: BLE001
                 q.put(("fail", repr(exc)))

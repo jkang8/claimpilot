@@ -174,10 +174,8 @@ def _try_kernel_benefitscal_apply_interstitial_gate(port: object, emit: Callable
 def _try_kernel_benefitscal_dashboard_gate(port: object, emit: Callable[[str], None]) -> None:
     """Kernel-only: from the post-login dashboard, drive into the Apply for Benefits flow.
 
-    Tries **CONTINUE** on an in-progress ``Finish Your Application`` card, then the
-    ``Start a new application`` link on ``Apply for Benefits``, then a direct
-    ``page.goto(/ApplyForBenefits/ABHLT)``. No-ops when not on the dashboard.
-    Never raises so the CUA loop always continues and Northstar can take over.
+    Tries **CONTINUE** on ``Finish Your Application``, then **Start a new application``.
+    No-ops when not on the dashboard. Never raises so the CUA loop always continues.
     """
 
     fn = getattr(port, "try_apply_for_benefits_from_dashboard", None)
@@ -188,29 +186,17 @@ def _try_kernel_benefitscal_dashboard_gate(port: object, emit: Callable[[str], N
         return
     via = str(out.get("via") or "")
     final_url = str(out.get("final_url") or "")[:200]
-    if via == "goto_rejected_back_to_dashboard":
+    if via == "still_on_dashboard":
         emit(
-            "dashboard: BenefitsCal /ApplyForBenefits deep link returned to Dashboard "
-            "(portal expects todo-card entry). Further ABHLT gotos skipped this session; "
-            f"use CONTINUE or Start a new application — {final_url}"
-        )
-        return
-    if via == "skip_goto_still_on_dashboard":
-        emit(
-            "dashboard: BenefitsCal on Dashboard (ABHLT goto disabled after bounce); "
-            "retrying card clicks only"
+            "dashboard: BenefitsCal still on home/dashboard (todo CONTINUE not landed); "
+            f"{final_url}"
         )
         return
     if out.get("navigated"):
         if via == "already_in_apply":
             emit(f"dashboard: BenefitsCal already in apply flow ({final_url})")
-        elif via == "goto_fallback":
-            emit(
-                "dashboard: BenefitsCal click did not navigate — forced goto into "
-                f"Apply for Benefits flow ({final_url})"
-            )
-        elif via == "goto_fallback_other":
-            emit(f"dashboard: BenefitsCal goto left Dashboard ({final_url})")
+        elif via == "landed_apply":
+            emit(f"dashboard: BenefitsCal apply URL active ({final_url})")
         elif via == "already_off_dashboard_apply":
             emit(f"dashboard: BenefitsCal already off Dashboard / in apply ({final_url})")
         elif via == "continue_apply":

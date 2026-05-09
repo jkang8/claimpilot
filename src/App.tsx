@@ -337,7 +337,10 @@ export default function App() {
             ts: new Date().toISOString(),
           },
         ]);
-        void fireRun({ resume_kernel_session_id: sid });
+        // MFA POST already ran Playwright (terms → dashboard → CONTINUE → apply). Starting
+        // ``/api/run/stream`` here aborts the prior stream and flips the UI to “browser
+        // starting”, which reads like a full rerun — resume Northstar only when you click
+        // **Run browser** (same Kernel ``session_id``, ``resume_kernel_session_id``).
       } catch (e) {
         const msg = e instanceof Error ? e.message : "MFA submit failed";
         setChat((c) => [

@@ -121,6 +121,14 @@ def render_cua_user_text(
                 "This is not agency filing."
             ),
             (
+                "- Apply flow — **What's your name?** (title often \"Name Information\", "
+                "First Name ``#text1`` and Last Name ``#text3`` required, 30 characters max each): "
+                "for this demo, ask the operator in chat for legal first and last name unless you "
+                "already have them from intake—do not invent names. Type into those fields, then "
+                "click the bottom bar **Next** (``common_continue``) only. Never click **Submit**, "
+                "**Send application**, **Sign and submit**, or any filing/final-transmit control."
+            ),
+            (
                 "- Inside the multi-step wizard: after filling fields, scroll so the **bottom** "
                 "action bar is visible and click **Next** there (``common_continue`` when present); "
                 "**Back** is the chevron ``ux-button-icon`` on the left of that bar — not final "
@@ -169,10 +177,17 @@ def render_cua_user_text(
         ),
         (
             "3. After authentication, clear informational gates (**BEGIN**, **Helpful Tips** → "
-            "**Next**), then work intake / application screens using mapped fields; respect "
-            "unknown_field_policy when data is missing (terminate and ask the operator)."
+            "**Next**); language preferences may already be handled by automation—then work "
+            "application screens using mapped fields. On **What's your name?**, ask the operator "
+            "for first and last if needed, then type and footer **Next** only. While progressing, "
+            "never click agency **Submit** / **Send application** / e-sign-and-file—only wizard "
+            "**Next** until step 4. Respect unknown_field_policy when data is missing (terminate "
+            "and ask the operator)."
         ),
-        "4. Stop at preview or review — never final submit, e-sign, or send the application.",
+        (
+            "4. Stop at preview or review — never final submit, e-sign, transmit, or send the "
+            "application to the agency."
+        ),
         "",
         "Hard constraints you must follow:",
     ]
@@ -287,6 +302,15 @@ def build_agent_brief(
             "or program-specific identifiers."
         ),
         (
+            "Do not invent the applicant's legal name on BenefitsCal: if **What's your name?** "
+            "appears and you do not have first and last from intake, ask the operator before typing."
+        ),
+        (
+            "Do not click **Submit**, **Send application**, **Sign and submit**, or any control "
+            "that files or transmits the packet—only use section **Next** (``common_continue``) "
+            "until you must stop at review per other constraints."
+        ),
+        (
             "If the portal diverges from the known happy path for "
             f"{programs} in {location}, stop and summarize."
         ),
@@ -309,9 +333,12 @@ def build_agent_brief(
         "Treat the BenefitsCal login screen as the starting point unless already authenticated: "
         "enter credentials in the Email and Password fields when supplied, resolve MFA "
         "by asking the operator for verification codes—then advance past apply intro screens "
-        "(**BEGIN** on overview, **Next** on Helpful Tips) and move through SNAP-style questions "
-        "using intake values where appropriate; pause with terminate for any required field "
-        "not in intake. Stop at summary/review; filing is human-only."
+        "(**BEGIN** on overview, **Next** on Helpful Tips). "
+        "When you reach **What's your name?**, ask the operator for legal first and last name "
+        "if not already known from intake, enter them in First Name and Last Name, then footer "
+        "**Next** only—never **Submit** or **Send application**. "
+        "Continue through SNAP-style questions using intake where appropriate; pause with terminate "
+        "for any other required field not in intake. Stop at summary/review; filing is human-only."
     )
 
     resolved_entry = resolve_portal_entry_url(persona, portal_entry_url)

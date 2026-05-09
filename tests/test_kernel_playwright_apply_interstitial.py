@@ -16,3 +16,5 @@ def test_apply_interstitial_typescript_targets_begin_and_bottom_next() -> None:
     assert "helpful_header" in src
     assert "not_apply_flow" in src
     assert "overview_begin" in src and "helpful_next" in src
+    assert "lang_prefs_english" in src and "lang_prefs_next" in src
+    assert "#primarylang" in src and "#spokenlang" in src and "#applang" in src

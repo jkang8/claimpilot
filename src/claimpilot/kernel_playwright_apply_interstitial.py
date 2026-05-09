@@ -1,14 +1,18 @@
 """BenefitsCal **Apply for Benefits** interstitials — deterministic clicks via Kernel Playwright.
 
 Clicks through informational gates so Northstar does not spend steps on **BEGIN** /
-**Helpful Tips → Next**:
+**Helpful Tips → Next**, and the early **preferred language** trio (English defaults + **Next**):
 
 - **Application Process Overview** — primary **BEGIN** inside ``#beginBtn``.
-- **Helpful Tips** — bottom bar **Next** — deterministic:
-  ``.ux-btn-group-nxt-summary button[type="button"][name="common_continue"][wcmkey="common_continue"][mode="primary"]``.
+- **Helpful Tips** — bottom bar **Next** (``common_continue`` primary).
+- **What's your preferred language?** — ``#primarylang`` / ``#spokenlang`` / ``#applang`` set to
+  English (option value ``03``), then footer **Next**.
 
-Only runs when the URL matches ``/ApplyForBenefits/``. Safe no-op on real question screens
-(detection is title/h1/``#helpful_header`` / ``#beginBtn``, not generic **Next**).
+**What's your name?** is left to the CUA agent: it should ask the operator for first/last and type
+them (see ``AgentBrief`` copy in ``brief.py``).
+
+Only runs when the URL matches ``/ApplyForBenefits/``. Gates are matched by copy/DOM so we do
+not hammer **Next** on real question screens.
 """
 
 from __future__ import annotations
@@ -49,7 +53,7 @@ if (!APPLY_RX.test(snap0.url)) {
 }
 
 const actions = [];
-for (let iter = 0; iter < 6; iter++) {
+for (let iter = 0; iter < 10; iter++) {
   await page.waitForTimeout(250);
   const snap = await snapshot();
   const url = snap.url;
@@ -114,6 +118,57 @@ for (let iter = 0; iter < 6; iter++) {
       continue;
     } catch (e) {
       actions.push({ via: 'helpful_next', err: String(e) });
+      break;
+    }
+  }
+
+  let langTriplet = false;
+  try {
+    const nPrimary = await page.locator('#primarylang').count();
+    const nSpoken = await page.locator('#spokenlang').count();
+    const nApp = await page.locator('#applang').count();
+    langTriplet = nPrimary > 0 && nSpoken > 0 && nApp > 0;
+  } catch (_) {}
+  const langBlob = `${snap.title}\n${snap.h1}`;
+  let hasMainHeader = false;
+  try {
+    hasMainHeader = (await page.locator('#mainheader').count()) > 0;
+  } catch (_) {}
+  const looksLangPrefs =
+    langTriplet &&
+    (hasMainHeader || /\bpreferred\s+language\b/i.test(langBlob));
+  if (looksLangPrefs) {
+    const LANG_EN = '03';
+    try {
+      const primary = page.locator('#primarylang').first();
+      const spoken = page.locator('#spokenlang').first();
+      const appLang = page.locator('#applang').first();
+      await primary.waitFor({ state: 'visible', timeout: 8000 });
+      await spoken.waitFor({ state: 'visible', timeout: 8000 });
+      await appLang.waitFor({ state: 'visible', timeout: 8000 });
+      await primary.selectOption(LANG_EN);
+      await spoken.selectOption(LANG_EN);
+      await appLang.selectOption(LANG_EN);
+      actions.push({ via: 'lang_prefs_english' });
+      await page.waitForTimeout(400);
+    } catch (e) {
+      actions.push({ via: 'lang_prefs_english', err: String(e) });
+      break;
+    }
+    try {
+      const langNext = page
+        .locator(
+          '.ux-btn-group-nxt-summary button[type="button"][name="common_continue"][wcmkey="common_continue"][mode="primary"]',
+        )
+        .first();
+      await langNext.waitFor({ state: 'visible', timeout: 8000 });
+      await langNext.scrollIntoViewIfNeeded().catch(() => {});
+      await langNext.click({ timeout: 12000 });
+      actions.push({ via: 'lang_prefs_next' });
+      await page.waitForTimeout(1400);
+      continue;
+    } catch (e) {
+      actions.push({ via: 'lang_prefs_next', err: String(e) });
       break;
     }
   }

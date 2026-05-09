@@ -279,7 +279,6 @@ class KernelBrowserPort:
         "_browser_id",
         "_endpoints",
         "_viewport",
-        "_benefitscal_skip_apply_goto",
     )
 
     def __init__(
@@ -293,7 +292,6 @@ class KernelBrowserPort:
         self._browser_id = browser_id
         self._endpoints = dict(endpoints)
         self._viewport = viewport
-        self._benefitscal_skip_apply_goto = False
 
     @property
     def session_id(self) -> str | None:
@@ -386,19 +384,13 @@ class KernelBrowserPort:
     def try_apply_for_benefits_from_dashboard(self) -> dict[str, Any]:
         """From the BenefitsCal dashboard, drive into the Apply for Benefits flow.
 
-        Prefer **CONTINUE** on ``Finish Your Application`` when a draft exists; else
-        ``Start a new application`` on ``Apply for Benefits``; else ``page.goto``
-        of ``/ApplyForBenefits/ABHLT``. No-ops when not on the dashboard.
+        Clicks **CONTINUE** or **Start a new application** on the BenefitsCal home dashboard.
         """
 
-        out = run_playwright_apply_for_benefits_from_dashboard(
+        return run_playwright_apply_for_benefits_from_dashboard(
             playwright_execute=self._kernel.browsers.playwright.execute,
             browser_id=self._browser_id,
-            skip_goto_fallback=self._benefitscal_skip_apply_goto,
         )
-        if isinstance(out, dict) and out.get("via") == "goto_rejected_back_to_dashboard":
-            self._benefitscal_skip_apply_goto = True
-        return out
 
     def try_apply_flow_interstitial(self) -> dict[str, Any]:
         """Click BenefitsCal apply intro gates (**BEGIN**, Helpful Tips **Next**) when shown."""

@@ -40,6 +40,11 @@ class Settings(BaseSettings):
         default=True,
         validation_alias=AliasChoices("CLAIMPILOT_PLAYWRIGHT_SEED_LOGIN", "PLAYWRIGHT_SEED_LOGIN"),
     )
+    # One-line JSON logs (``PORTAL_DEBUG …``) + ``_debug`` on POST /api/session/mfa when true.
+    debug_portal: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("CLAIMPILOT_DEBUG_PORTAL"),
+    )
 
 
 def kernel_browser_run_kwargs(settings: Settings) -> dict[str, Any]:
