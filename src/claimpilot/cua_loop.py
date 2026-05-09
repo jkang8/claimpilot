@@ -89,6 +89,7 @@ class LightconeBrowserPort:
 
 
 TraceSink = Callable[[dict[str, Any]], None] | None
+SessionSink = Callable[[str | None, dict[str, str]], None] | None
 
 
 def _run_browser_cua_iteration(
@@ -102,6 +103,7 @@ def _run_browser_cua_iteration(
     entry_url_override: str | None,
     emit: Callable[[str], None],
     trace_sink: TraceSink = None,
+    session_sink: SessionSink = None,
 ) -> RunResult:
     vw, vh = viewport
     blocked = normalize_fragments(brief.blocked_url_fragments)
@@ -161,6 +163,8 @@ def _run_browser_cua_iteration(
 
     try:
         port.prepare_display(vw, vh)
+        if session_sink is not None:
+            session_sink(port.session_id, dict(port.session_endpoints_snapshot()))
 
         entry_url: str | None = None
         if entry_url_override:
@@ -969,6 +973,7 @@ def run_browser_cua_loop(
     emit: Callable[[str], None] | None = None,
     kernel_api_key: str | None = None,
     trace_sink: TraceSink = None,
+    session_sink: SessionSink = None,
 ) -> RunResult:
     """Run CUA: Kernel browser when ``KERNEL_API_KEY`` is configured, else Lightcone hosted."""
 
@@ -1002,6 +1007,7 @@ def run_browser_cua_loop(
             viewport=viewport or (DISPLAY_WIDTH, DISPLAY_HEIGHT),
             emit=emit,
             trace_sink=trace_sink,
+            session_sink=session_sink,
         )
 
     emit("starting Lightcone browser + CUA loop")
@@ -1019,6 +1025,7 @@ def run_browser_cua_loop(
                 entry_url_override=entry_url_override,
                 emit=emit,
                 trace_sink=trace_sink,
+                session_sink=session_sink,
             )
     except Exception as e:  # noqa: BLE001
         log.exception("Lightcone browser session unavailable")

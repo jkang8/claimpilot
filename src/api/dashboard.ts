@@ -2,7 +2,7 @@
  * Bridges the Vite app to ClaimPilot REST (`vite` proxies `/api` → claimpilot-api).
  */
 
-import type { AgentBrief, RunResult, TraceEvent } from "../types";
+import type { AgentBrief, KernelSession, RunResult, TraceEvent } from "../types";
 
 export interface RunEnvelope {
   brief: AgentBrief;
@@ -12,6 +12,7 @@ export interface RunEnvelope {
 /** One NDJSON object from POST ``/api/run/stream``. */
 type StreamRow =
   | { phase: "start"; brief: AgentBrief; run: RunResult }
+  | { phase: "session"; session: KernelSession }
   | { phase: "trace"; event: TraceEvent }
   | { phase: "final"; brief: AgentBrief; run: RunResult }
   | { phase: "error"; detail: string };
@@ -64,6 +65,7 @@ export async function streamRunEnvelope(
   opts?: {
     signal?: AbortSignal;
     onStart?: (env: RunEnvelope) => void;
+    onSession?: (env: RunEnvelope) => void;
     onTrace?: (env: RunEnvelope) => void;
   },
 ): Promise<RunEnvelope> {
@@ -103,6 +105,16 @@ export async function streamRunEnvelope(
         const env: RunEnvelope = { brief: row.brief, run: row.run };
         live = env;
         opts?.onStart?.(env);
+        return null;
+      }
+      case "session": {
+        if (!live) throw new Error("session row before stream start");
+        const env: RunEnvelope = {
+          brief: live.brief,
+          run: { ...live.run, session: row.session },
+        };
+        live = env;
+        opts?.onSession?.(env);
         return null;
       }
       case "trace": {

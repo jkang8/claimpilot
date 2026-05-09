@@ -76,9 +76,11 @@ def test_simulate_ndjson_stream_phases(monkeypatch) -> None:
         if obj.get("phase") == "trace":
             trace_rows += 1
     assert "start" in phases
+    assert "session" in phases
     assert "final" in phases
     assert trace_rows >= 1
-    assert phases.index("start") < phases.index("final")
+    si, se_i, fi = phases.index("start"), phases.index("session"), phases.index("final")
+    assert si < se_i < fi
 
 
 def test_ndjson_stream_dry_final_only() -> None:

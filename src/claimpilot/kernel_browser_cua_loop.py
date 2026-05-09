@@ -17,9 +17,67 @@ from kernel import Kernel
 from tzafon import Lightcone
 
 from claimpilot.contracts import AgentBrief, RunResult
-from claimpilot.cua_loop import DISPLAY_HEIGHT, DISPLAY_WIDTH, TraceSink, Viewport, _run_browser_cua_iteration
+from claimpilot.cua_loop import (
+    DISPLAY_HEIGHT,
+    DISPLAY_WIDTH,
+    SessionSink,
+    TraceSink,
+    Viewport,
+    _run_browser_cua_iteration,
+)
 
 log = logging.getLogger(__name__)
+
+
+def _endpoints_from_kernel_browser_create(created: object) -> dict[str, str]:
+    """Normalize Kernel SDK browser response into endpoint keys ClaimPilot understands."""
+
+    out: dict[str, str] = {}
+    dumped: dict[str, Any] | None = None
+    try:
+        if hasattr(created, "model_dump"):
+            dumped = created.model_dump(mode="python")  # type: ignore[assignment]
+    except Exception:  # noqa: BLE001
+        dumped = None
+    if isinstance(dumped, dict):
+        for k, v in dumped.items():
+            if not isinstance(k, str) or not isinstance(v, str):
+                continue
+            s = v.strip()
+            if not s:
+                continue
+            lk = k.lower()
+            if lk in {"browser_live_view_url", "live_view_url"} or (
+                "live" in lk and ("view" in lk or "stream" in lk) and s.startswith("http")
+            ):
+                out.setdefault("browser_live_view_url", s)
+            if "cdp" in lk and s.startswith(("ws://", "wss://")):
+                out.setdefault("cdp_ws_url", s)
+
+    for attr, dest in (
+        ("browser_live_view_url", "browser_live_view_url"),
+        ("live_view_url", "browser_live_view_url"),
+        ("stream_url", "browser_live_view_url"),
+        ("live_stream_url", "browser_live_view_url"),
+        ("cdp_ws_url", "cdp_ws_url"),
+        ("websocket_url", "cdp_ws_url"),
+    ):
+        v = getattr(created, attr, None)
+        if not isinstance(v, str):
+            continue
+        val = v.strip()
+        if not val:
+            continue
+        if dest == "browser_live_view_url":
+            if not val.startswith(("http://", "https://")):
+                continue
+            out.setdefault("browser_live_view_url", val)
+            continue
+        if not val.startswith(("ws://", "wss://")):
+            continue
+        out.setdefault("cdp_ws_url", val)
+    return out
+
 
 _NS_TO_KERNEL = {
     "control": "Ctrl",
@@ -260,6 +318,7 @@ def run_kernel_browser_cua_loop(
     viewport: Viewport | None = None,
     emit: Callable[[str], None] | None = None,
     trace_sink: TraceSink = None,
+    session_sink: SessionSink = None,
 ) -> RunResult:
     """Northstar CUA loop on a Kernel browser (same iteration as hosted Lightcone)."""
 
@@ -280,10 +339,7 @@ def run_kernel_browser_cua_loop(
             viewport={"width": vw, "height": vh},
         )
         sid = created.session_id
-        if created.browser_live_view_url:
-            endpoints["browser_live_view_url"] = created.browser_live_view_url
-        if created.cdp_ws_url:
-            endpoints["cdp_ws_url"] = created.cdp_ws_url
+        endpoints = _endpoints_from_kernel_browser_create(created)
 
         port = KernelBrowserPort(kernel_client, sid, endpoints, (vw, vh))
 
@@ -297,6 +353,7 @@ def run_kernel_browser_cua_loop(
             entry_url_override=entry_url_override,
             emit=emit,
             trace_sink=trace_sink,
+            session_sink=session_sink,
         )
 
     except Exception as e:  # noqa: BLE001

@@ -7,7 +7,7 @@ export default function LiveView({ session }: { session: KernelSession }) {
         <div className="flex items-center gap-1.5 text-[10px]">
           <Dot />
           <span className="text-slate-700 dark:text-slate-300">
-            Kernel live view
+            Live browser
           </span>
           <span className="font-mono text-slate-500">·</span>
           <span className="font-mono text-slate-500">{session.session_id}</span>
@@ -26,12 +26,12 @@ export default function LiveView({ session }: { session: KernelSession }) {
         {embeddedLive(session.live_view_url) ? (
           <div className="relative h-full min-h-[160px] w-full">
             <iframe
-              title="Kernel browser live view"
+              title="Hosted browser stream"
               src={session.live_view_url}
               className="relative z-[1] h-full min-h-[160px] w-full border-0"
               referrerPolicy="no-referrer-when-downgrade"
-              sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups"
-              allow="autoplay; clipboard-read; clipboard-write; fullscreen"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox allow-modals allow-presentation"
+              allow="autoplay; clipboard-read; clipboard-write; fullscreen; display-capture"
             />
             <div className="absolute bottom-2 right-2 z-[2] rounded-md bg-white/95 px-2 py-1 text-[10px] shadow dark:bg-slate-900/95">
               <a
@@ -43,7 +43,10 @@ export default function LiveView({ session }: { session: KernelSession }) {
                 Open stream in tab
               </a>
               <span className="mx-1.5 text-slate-400">·</span>
-              <span className="text-slate-600 dark:text-slate-400">if stuck, provider may block iframe</span>
+              <span className="text-slate-600 dark:text-slate-400">
+                If blank, widen CSP (<code className="text-[9px]">frame-src</code> /{" "}
+                <code className="text-[9px]">connect-src</code>) or open tab
+              </span>
             </div>
           </div>
         ) : (

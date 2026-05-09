@@ -113,6 +113,10 @@ export default function App() {
             setRun(snap.run);
             setLoadError(null);
           },
+          onSession: (snap) => {
+            if (myGen !== fetchGenRef.current) return;
+            setRun(snap.run);
+          },
           onTrace: (snap) => {
             if (myGen !== fetchGenRef.current) return;
             setRun(snap.run);
