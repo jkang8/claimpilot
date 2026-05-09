@@ -9,6 +9,7 @@ interface Props {
   fixture: string;
   dryRun: boolean;
   runLoading: boolean;
+  bootstrapLoading?: boolean;
   loadError?: string | null;
   onDryRunChange: (value: boolean) => void;
   onRun: () => void | Promise<void>;
@@ -19,6 +20,7 @@ export default function RunPanel({
   fixture,
   dryRun,
   runLoading,
+  bootstrapLoading = false,
   loadError,
   onDryRunChange,
   onRun,
@@ -52,9 +54,16 @@ export default function RunPanel({
             type="button"
             onClick={() => void onRun()}
             disabled={runLoading}
+            title={bootstrapLoading ? "Waiting for initial API sync…" : undefined}
             className="rounded-md border border-indigo-300 bg-indigo-500 px-2 py-0.5 font-medium text-white hover:bg-indigo-400 disabled:opacity-60 dark:border-indigo-500/40 dark:bg-indigo-600 dark:hover:bg-indigo-500"
           >
-            {runLoading ? "Running…" : dryRun ? "Refresh run" : "Run browser"}
+            {runLoading ? (
+              <span>{dryRun ? "Refreshing…" : "Running Lightcone… (can take minutes)"}</span>
+            ) : dryRun ? (
+              "Refresh run"
+            ) : (
+              "Run browser"
+            )}
           </button>
           <a
             href={result.session.replay_url}
@@ -69,8 +78,26 @@ export default function RunPanel({
 
       {loadError ? (
         <div className="border-b border-rose-400/40 bg-rose-500/10 px-4 py-2 text-[11px] text-rose-800 dark:bg-rose-500/15 dark:text-rose-100">
-          {loadError}{" "}
-          <span className="opacity-75">Showing mock fallback until API is available.</span>
+          {loadError}.{" "}
+          <span className="opacity-80">
+            For the UI proxy, run{" "}
+            <code className="rounded bg-rose-200/70 px-0.5 font-mono text-[10px] dark:bg-rose-900/70">
+              uv run claimpilot-api
+            </code>{" "}
+            and ensure{" "}
+            <code className="rounded bg-rose-200/70 px-0.5 font-mono text-[10px] dark:bg-rose-900/70">
+              TZAFON_API_KEY
+            </code>{" "}
+            is set for non-dry runs.
+          </span>
+        </div>
+      ) : null}
+
+      {runLoading && !dryRun && !bootstrapLoading ? (
+        <div className="border-b border-indigo-300/35 bg-indigo-500/10 px-4 py-2 text-[11px] text-indigo-950 dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-100">
+          Live run in progress — the API blocks until Lightcone finishes (
+          <span className="font-medium">typically 1–10+ minutes</span>
+          ). Keep this tab open; the button shows “Running…”.
         </div>
       ) : null}
 

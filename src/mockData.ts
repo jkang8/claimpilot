@@ -64,7 +64,8 @@ export const mockBrief: AgentBrief = {
 export const mockSession: KernelSession = {
   session_id: "kbs_01HXY2B4QF",
   cdp_ws_url: "wss://browser.kernel.io/ws/kbs_01HXY2B4QF",
-  live_view_url: "https://browser.kernel.io/live/kbs_01HXY2B4QF",
+  /* Intentionally empty: fake kernel.live URLs iframe as an endless spinner. */
+  live_view_url: "",
   replay_url: "https://browser.kernel.io/replay/kbs_01HXY2B4QF.mp4",
   stealth: true,
   timeout_seconds: 3600,

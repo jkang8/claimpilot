@@ -69,7 +69,22 @@ def kernel_session_payload(
         "stream_url",
         "browser_live_view_url",
         "browser_stream_url",
+        "stream",
+        "view_url",
     )
+    if not live:
+        for v in ep.values():
+            if not isinstance(v, str) or not v.startswith("http"):
+                continue
+            low = v.lower()
+            if "live" in low or "stream" in low or "view" in low:
+                live = v
+                break
+    if not live:
+        for v in ep.values():
+            if isinstance(v, str) and v.startswith("http"):
+                live = v
+                break
     cdp = (
         ep.get("cdp_ws_url")
         or ep.get("cdp_url")

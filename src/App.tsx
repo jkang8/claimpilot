@@ -69,19 +69,22 @@ export default function App() {
   }, [fixture, portalUrl]);
 
   const handleRun = useCallback(async () => {
-    if (!dryRun) {
-      const ok = globalThis.confirm(
-        "Start a real Lightcone browser run? This uses your API quota and drives a remote browser.",
-      );
-      if (!ok) return;
-    }
     setRunLoading(true);
     try {
+      const entryUrlLive = dryRun
+        ? null
+        : (() => {
+            const u = portalUrl?.trim();
+            if (u && /^https?:\/\//i.test(u)) return u;
+            return "https://example.com";
+          })();
+
       const env = await fetchRunEnvelope({
         fixture,
         portal_url: portalUrl,
         dry_run: dryRun,
         max_steps: 20,
+        entry_url: entryUrlLive,
       });
       setBrief(env.brief);
       setRun(env.run);
@@ -108,6 +111,7 @@ export default function App() {
           fixture={fixture}
           dryRun={dryRun}
           runLoading={runLoading || bootstrapLoading}
+          bootstrapLoading={bootstrapLoading}
           loadError={loadError}
           onDryRunChange={setDryRun}
           onRun={handleRun}

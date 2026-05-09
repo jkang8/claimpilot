@@ -24,23 +24,48 @@ export default function LiveView({ session }: { session: KernelSession }) {
 
       <div className="relative aspect-video max-h-[28vh] bg-gradient-to-br from-slate-100 via-white to-slate-100 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900">
         {embeddedLive(session.live_view_url) ? (
-          <iframe
-            title="Kernel browser live view"
-            src={session.live_view_url}
-            className="relative z-[1] h-full w-full border-0"
-            referrerPolicy="no-referrer-when-downgrade"
-            sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups"
-          />
+          <div className="relative h-full min-h-[160px] w-full">
+            <iframe
+              title="Kernel browser live view"
+              src={session.live_view_url}
+              className="relative z-[1] h-full min-h-[160px] w-full border-0"
+              referrerPolicy="no-referrer-when-downgrade"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups"
+              allow="clipboard-read; clipboard-write; fullscreen"
+            />
+            <div className="absolute bottom-2 right-2 z-[2] rounded-md bg-white/95 px-2 py-1 text-[10px] shadow dark:bg-slate-900/95">
+              <a
+                href={session.live_view_url}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+              >
+                Open stream in tab
+              </a>
+              <span className="mx-1.5 text-slate-400">·</span>
+              <span className="text-slate-600 dark:text-slate-400">if stuck, provider may block iframe</span>
+            </div>
+          </div>
         ) : (
           <>
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="text-center">
-                <div className="mx-auto mb-1.5 h-6 w-6 rounded-full border-2 border-slate-300 border-t-indigo-500 motion-safe:animate-spin dark:border-slate-700 dark:border-t-indigo-400" />
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="absolute inset-0 flex items-center justify-center px-6">
+              <div className="max-w-xs text-center">
+                <PlaceholderGlyph />
+                <div className="mt-3 text-[11px] leading-snug text-slate-600 dark:text-slate-400">
                   {session.live_view_url
-                    ? "Live URL present but blocked from iframe embedding — open in Kernel tab instead."
-                    : "Start a browser run — live stream URL mounts here when Lightcone exposes it."}
+                    ? "This stream URL isn’t embedded here (unsupported scheme or about: stub). Use your provider’s UI or open it below."
+                    : "Run a real browser session (uncheck dry run) so Lightcone returns a stream URL."}
                 </div>
+                {tabOpenable(session.live_view_url) ? (
+                  <a
+                    href={session.live_view_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-3 inline-block rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+                  >
+                    Open live view
+                  </a>
+                ) : null}
               </div>
             </div>
             <div className="absolute left-2 right-2 top-2 flex items-center gap-1.5 rounded-md border border-slate-200 bg-white/80 px-1.5 py-1 text-[10px] text-slate-500 backdrop-blur dark:border-slate-800 dark:bg-slate-900/80">
@@ -72,7 +97,33 @@ function short(url: string | undefined) {
   return url.replace(/^https?:\/\//, "").replace(/^wss?:\/\//, "");
 }
 
-/** Only embed http(s); avoid about:blank and dry-run stubs in iframes. */
+function PlaceholderGlyph() {
+  return (
+    <div
+      aria-hidden
+      className="mx-auto flex h-12 w-[4.75rem] items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-400 shadow-sm dark:border-slate-600 dark:bg-slate-800/80 dark:text-slate-500"
+    >
+      <svg width="28" height="22" viewBox="0 0 28 22" fill="none" className="opacity-80">
+        <rect x="1" y="2" width="26" height="16" rx="2" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M1 6h26" stroke="currentColor" strokeWidth="1.5" />
+        <circle cx="6" cy="4.5" r="0.9" fill="currentColor" />
+        <circle cx="8.5" cy="4.5" r="0.9" fill="currentColor" />
+        <circle cx="11" cy="4.5" r="0.9" fill="currentColor" />
+      </svg>
+    </div>
+  );
+}
+
+/** Embed http(s) streams; skip about:/blob: and empty (mock + dry-run). */
 function embeddedLive(url: string) {
-  return /^https:\/\/|^http:\/\/localhost|^http:\/\/127\.0\.0\.1/i.test(url.trim());
+  const u = url.trim();
+  if (!u || u.startsWith("about:") || u.startsWith("blob:") || u.startsWith("data:")) {
+    return false;
+  }
+  return /^https?:\/\//i.test(u);
+}
+
+function tabOpenable(url: string) {
+  const u = url.trim();
+  return /^https?:\/\//i.test(u);
 }
