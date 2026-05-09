@@ -25,6 +25,7 @@ from claimpilot.simulate_cua import simulated_demo_run
 from claimpilot.ui_payloads import (
     agent_brief_ui,
     dry_run_placeholder,
+    kernel_session_payload,
     run_result_ui,
     run_stream_placeholder_ui,
 )
@@ -220,7 +221,7 @@ def post_run(body: RunRequest) -> dict[str, Any]:
 
 @app.post("/api/run/stream")
 async def post_run_stream(body: RunRequest) -> StreamingResponse:
-    """NDJSON: ``start``, ``trace`` rows, then ``final`` or ``error``."""
+    """NDJSON: ``start``, ``session`` (stream URL), ``trace``, ``final`` or ``error``."""
 
     brief, brief_id, run_id, payload_brief = _bundle_for_run(body)
 
@@ -239,6 +240,15 @@ async def post_run_stream(body: RunRequest) -> StreamingResponse:
             rr = simulated_demo_run(embed_page_url=embed_url)
             starter = run_stream_placeholder_ui(brief_id=brief_id, run_id=run_id)
             yield _nd_stream({"phase": "start", "brief": payload_brief, "run": starter})
+            yield _nd_stream(
+                {
+                    "phase": "session",
+                    "session": kernel_session_payload(
+                        session_id=rr.session_id or "sim",
+                        endpoints=dict(rr.session_endpoints or {}),
+                    ),
+                },
+            )
             for row in rr.trace_events:
                 await asyncio.sleep(0.05)
                 yield _nd_stream({"phase": "trace", "event": row})
@@ -269,6 +279,17 @@ async def post_run_stream(body: RunRequest) -> StreamingResponse:
             def sink(row: dict[str, Any]) -> None:
                 q.put(("trace", row))
 
+            def session_ready(sid: str | None, eps: dict[str, str]) -> None:
+                q.put(
+                    (
+                        "session",
+                        kernel_session_payload(
+                            session_id=(sid if sid else "session"),
+                            endpoints=dict(eps or {}),
+                        ),
+                    ),
+                )
+
             try:
                 from tzafon import Lightcone
 
@@ -279,6 +300,7 @@ async def post_run_stream(body: RunRequest) -> StreamingResponse:
                     max_steps=body.max_steps,
                     kernel_api_key=kk,
                     trace_sink=sink,
+                    session_sink=session_ready,
                 )
                 q.put(("done", rr_inner))
             except Exception as exc:  # noqa: BLE001
@@ -290,6 +312,8 @@ async def post_run_stream(body: RunRequest) -> StreamingResponse:
             kind, payload = await asyncio.to_thread(q.get)
             if kind == "trace":
                 yield _nd_stream({"phase": "trace", "event": payload})
+            elif kind == "session":
+                yield _nd_stream({"phase": "session", "session": payload})
             elif kind == "done":
                 rr_done = payload
                 payload_run = run_result_ui(rr=rr_done, brief_id=brief_id, run_id=run_id)

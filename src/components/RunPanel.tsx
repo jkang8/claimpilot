@@ -1,3 +1,4 @@
+import { Bot } from "lucide-react";
 import type { RunResult, TraceEvent } from "../types";
 import LiveView from "./LiveView";
 import Timeline from "./Timeline";
@@ -25,9 +26,11 @@ export default function RunPanel({
   onDryRunChange,
   onRun,
 }: Props) {
+  const agentActing = runLoading && !dryRun && !bootstrapLoading;
+
   return (
-    <section className="flex min-h-0 flex-col bg-slate-50 dark:bg-slate-950">
-      <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
+    <section className="flex min-h-0 flex-col bg-white/10 dark:bg-slate-950/10">
+      <div className="flex items-center justify-between border-b border-[var(--glass-1-border)] px-4 py-2.5">
         <div className="flex items-baseline gap-2">
           <h2 className="text-[13px] font-semibold">Run</h2>
           <span className="font-mono text-[10px] text-slate-500">
@@ -35,18 +38,28 @@ export default function RunPanel({
           </span>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+          {agentActing && (
+            <span className="cp-gradient flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-medium text-white shadow-sm">
+              <span className="relative flex h-1.5 w-1.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" />
+                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white" />
+              </span>
+              <Bot size={11} />
+              agent acting
+            </span>
+          )}
           <span className="hidden font-mono sm:inline">
             fixture {fixture} · steps {result.step_count} ·{" "}
             <span className="text-slate-700 dark:text-slate-300">
               {counts(result.trace)}
             </span>
           </span>
-          <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 px-1.5 py-0.5 dark:border-slate-700">
+          <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--glass-2-border)] bg-white/40 px-1.5 py-0.5 backdrop-blur-sm dark:bg-slate-800/30">
             <input
               type="checkbox"
               checked={dryRun}
               onChange={(e) => onDryRunChange(e.target.checked)}
-              className="rounded border-slate-300 accent-indigo-500 dark:border-slate-600"
+              className="rounded border-slate-300 accent-[var(--cp-accent)] dark:border-slate-600"
             />
             <span>dry run</span>
           </label>
@@ -55,7 +68,7 @@ export default function RunPanel({
             onClick={() => void onRun()}
             disabled={runLoading}
             title={bootstrapLoading ? "Waiting for initial API sync…" : undefined}
-            className="rounded-md border border-indigo-300 bg-indigo-500 px-2 py-0.5 font-medium text-white hover:bg-indigo-400 disabled:opacity-60 dark:border-indigo-500/40 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+            className="rounded-md border border-indigo-400/40 bg-indigo-600 px-2.5 py-0.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-60 dark:border-indigo-500/30 dark:bg-indigo-600/90 dark:hover:bg-indigo-500/90"
           >
             {runLoading ? (
               <span>{dryRun ? "Refreshing…" : "Running Lightcone… (can take minutes)"}</span>
@@ -69,7 +82,7 @@ export default function RunPanel({
             href={result.session.replay_url}
             target="_blank"
             rel="noreferrer"
-            className="rounded-md border border-slate-200 px-1.5 py-0.5 hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:hover:border-slate-500 dark:hover:text-slate-200"
+            className="rounded-md border border-[var(--glass-2-border)] bg-white/30 px-1.5 py-0.5 backdrop-blur-sm hover:bg-white/50 hover:text-slate-900 dark:bg-slate-800/20 dark:hover:bg-slate-700/40 dark:hover:text-slate-200"
           >
             replay
           </a>
@@ -99,8 +112,8 @@ export default function RunPanel({
         </div>
       ) : null}
 
-      {runLoading && !dryRun && !bootstrapLoading ? (
-        <div className="border-b border-indigo-300/35 bg-indigo-500/10 px-4 py-2 text-[11px] text-indigo-950 dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-100">
+      {agentActing ? (
+        <div className="border-b border-[var(--cp-accent)]/25 bg-[var(--cp-accent)]/8 px-4 py-2 text-[11px] text-slate-800 dark:text-slate-100">
           Live run in progress — the{" "}
           <span className="font-medium">trace timeline updates as each browser step completes</span>{" "}
           (runs often{" "}
@@ -115,18 +128,18 @@ export default function RunPanel({
 
       {/* Right column: live view (auto), trace (1fr), result (20%) */}
       <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)_20%]">
-        <div className="border-b border-slate-200 px-4 pb-3 pt-2.5 dark:border-slate-800">
+        <div className="border-b border-[var(--glass-1-border)] px-4 pb-3 pt-2.5">
           <LiveView session={result.session} />
         </div>
 
         <div className="flex min-h-0 flex-col">
           <div className="px-4 pb-1.5 pt-2.5">
-            <Timeline trace={result.trace} />
+            <Timeline trace={result.trace} stoppedBecause={result.stopped_because} />
           </div>
           <TraceLog trace={result.trace} />
         </div>
 
-        <div className="min-h-0 overflow-y-auto border-t border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900/40">
+        <div className="min-h-0 overflow-y-auto border-t border-[var(--glass-1-border)] p-3">
           <RunResultCard result={result} />
         </div>
       </div>

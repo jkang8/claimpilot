@@ -1,3 +1,4 @@
+import { AlertCircle, CheckCircle, Clock, ShieldCheck, XCircle } from "lucide-react";
 import type { RunResult, StoppedReason } from "../types";
 
 const STOP_LABEL: Record<StoppedReason, string> = {
@@ -24,15 +25,35 @@ const STOP_TONE: Record<StoppedReason, string> = {
   streaming_live: "sky",
 };
 
+function StopIcon({ reason, tone }: { reason: StoppedReason; tone: string }) {
+  const cls = `shrink-0 ${
+    tone === "emerald"
+      ? "text-emerald-600 dark:text-emerald-400"
+      : tone === "amber"
+        ? "text-amber-600 dark:text-amber-400"
+        : tone === "rose"
+          ? "text-rose-600 dark:text-rose-400"
+          : tone === "indigo"
+            ? "text-indigo-600 dark:text-indigo-400"
+            : tone === "sky"
+              ? "text-sky-600 dark:text-sky-400"
+              : "text-slate-500 dark:text-slate-400"
+  }`;
+  if (reason === "review_screen_reached") return <ShieldCheck size={16} className={cls} />;
+  if (reason === "error" || reason === "budget_exhausted") return <XCircle size={16} className={cls} />;
+  if (reason === "needs_user_input" || reason === "constraint_block") return <AlertCircle size={16} className={cls} />;
+  if (reason === "user_canceled") return <Clock size={16} className={cls} />;
+  return <CheckCircle size={16} className={cls} />;
+}
+
 export default function RunResultCard({ result }: { result: RunResult }) {
   const tone = STOP_TONE[result.stopped_because];
   return (
-    <div
-      className={`overflow-hidden rounded-lg border ${toneBorder(tone)} ${toneBg(tone)}`}
-    >
-      <div className="flex flex-col gap-2 px-3 py-2 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
+    <div className={`glass-2 glass-sheen overflow-hidden rounded-lg`}>
+      <div className="relative z-[1] flex flex-col gap-2 px-3 py-2 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 overflow-hidden">
           <div className="flex items-center gap-1.5">
+            <StopIcon reason={result.stopped_because} tone={tone} />
             <span
               className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide ${tonePill(tone)}`}
             >
@@ -48,18 +69,18 @@ export default function RunResultCard({ result }: { result: RunResult }) {
           <div className={`mt-1 text-[12.5px] font-medium ${toneText(tone)}`}>
             {STOP_LABEL[result.stopped_because]}
           </div>
-          <div className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
+          <div className="font-log mt-0.5 line-clamp-4 text-[10.5px] leading-snug text-slate-600 dark:text-slate-300">
             {result.stopped_detail}
           </div>
         </div>
         <div className="flex shrink-0 gap-2">
-          <button className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700">
+          <button className="rounded-md border border-[var(--glass-2-border)] bg-white/60 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-white/80 dark:bg-slate-800/40 dark:text-slate-200 dark:hover:bg-slate-700/60">
             Edit answers
           </button>
           <button
             disabled
             title="Submit is intentionally disabled — human review required"
-            className="cursor-not-allowed rounded-md bg-emerald-500/50 px-2.5 py-1 text-[11px] font-medium text-white"
+            className="cursor-not-allowed rounded-md bg-emerald-500/40 px-2.5 py-1 text-[11px] font-medium text-white"
           >
             Submit (disabled)
           </button>
@@ -67,7 +88,7 @@ export default function RunResultCard({ result }: { result: RunResult }) {
       </div>
 
       {result.questions_for_user.length > 0 && (
-        <div className="border-t border-slate-200 bg-white/60 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
+        <div className="relative z-[1] border-t border-[var(--glass-1-border)] bg-white/30 px-3 py-2 dark:bg-slate-900/20">
           <div className="flex items-center justify-between">
             <span className="text-[9.5px] uppercase tracking-wide text-slate-500">
               Questions for you · {result.questions_for_user.length}
@@ -80,7 +101,7 @@ export default function RunResultCard({ result }: { result: RunResult }) {
             {result.questions_for_user.map((q) => (
               <li
                 key={q}
-                className="rounded-md bg-amber-400/15 px-2 py-1.5 text-[11px] leading-snug text-amber-900 ring-1 ring-inset ring-amber-400/30 dark:bg-amber-400/10 dark:text-amber-100 dark:ring-amber-400/20"
+                className="font-log rounded-md bg-amber-400/15 px-2 py-1.5 text-[10.5px] leading-snug text-amber-900 ring-1 ring-inset ring-amber-400/30 dark:bg-amber-400/10 dark:text-amber-100 dark:ring-amber-400/20"
               >
                 {q}
               </li>
@@ -92,22 +113,6 @@ export default function RunResultCard({ result }: { result: RunResult }) {
   );
 }
 
-function toneBorder(t: string) {
-  if (t === "emerald") return "border-emerald-500/40";
-  if (t === "amber") return "border-amber-500/40";
-  if (t === "rose") return "border-rose-500/40";
-  if (t === "indigo") return "border-indigo-500/40";
-  if (t === "sky") return "border-sky-500/45";
-  return "border-slate-300 dark:border-slate-700";
-}
-function toneBg(t: string) {
-  if (t === "emerald") return "bg-emerald-500/5";
-  if (t === "amber") return "bg-amber-500/5";
-  if (t === "rose") return "bg-rose-500/5";
-  if (t === "indigo") return "bg-indigo-500/5";
-  if (t === "sky") return "bg-sky-500/10";
-  return "bg-white dark:bg-slate-900/40";
-}
 function toneText(t: string) {
   if (t === "emerald") return "text-emerald-800 dark:text-emerald-200";
   if (t === "amber") return "text-amber-800 dark:text-amber-200";
@@ -125,5 +130,5 @@ function tonePill(t: string) {
   if (t === "indigo")
     return "bg-indigo-400/25 text-indigo-900 dark:text-indigo-100";
   if (t === "sky") return "bg-sky-400/25 text-sky-950 dark:text-sky-50";
-  return "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200";
+  return "bg-slate-200/80 text-slate-700 dark:bg-slate-700/60 dark:text-slate-200";
 }

@@ -1,24 +1,27 @@
+import { MonitorPlay } from "lucide-react";
 import type { KernelSession } from "../types";
 
 export default function LiveView({ session }: { session: KernelSession }) {
   return (
-    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
-      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/80">
-        <div className="flex items-center gap-1.5 text-[10px]">
+    <div className="cp-gradient-border rounded-lg p-px shadow-md dark:shadow-black/30">
+      <div className="glass-2 overflow-hidden rounded-[7px]">
+      <div className="flex min-w-0 items-center justify-between border-b border-[var(--glass-1-border)] bg-white/40 px-2.5 py-1.5 dark:bg-slate-900/40">
+        <div className="flex min-w-0 items-center gap-1.5 text-[10px]">
           <Dot />
-          <span className="text-slate-700 dark:text-slate-300">
-            Kernel live view
+          <MonitorPlay size={11} className="shrink-0 text-slate-500 dark:text-slate-400" />
+          <span className="shrink-0 text-slate-700 dark:text-slate-300">
+            Live browser
           </span>
-          <span className="font-mono text-slate-500">·</span>
-          <span className="font-mono text-slate-500">{session.session_id}</span>
+          <span className="shrink-0 font-mono text-slate-500">·</span>
+          <span className="truncate font-mono text-slate-500">{session.session_id}</span>
         </div>
-        <div className="hidden items-center gap-1.5 text-[10px] text-slate-500 sm:flex">
+        <div className="ml-2 hidden min-w-0 shrink-0 items-center gap-1.5 text-[10px] text-slate-500 sm:flex">
           {session.stealth && (
-            <span className="rounded bg-slate-200 px-1 py-0.5 dark:bg-slate-800">
+            <span className="shrink-0 rounded bg-slate-200 px-1 py-0.5 dark:bg-slate-800">
               stealth
             </span>
           )}
-          <span className="hidden md:inline">cdp · {short(session.cdp_ws_url)}</span>
+          <span className="hidden max-w-[180px] truncate md:inline">cdp · {short(session.cdp_ws_url)}</span>
         </div>
       </div>
 
@@ -26,12 +29,12 @@ export default function LiveView({ session }: { session: KernelSession }) {
         {embeddedLive(session.live_view_url) ? (
           <div className="relative h-full min-h-[160px] w-full">
             <iframe
-              title="Kernel browser live view"
+              title="Hosted browser stream"
               src={session.live_view_url}
               className="relative z-[1] h-full min-h-[160px] w-full border-0"
               referrerPolicy="no-referrer-when-downgrade"
-              sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups"
-              allow="autoplay; clipboard-read; clipboard-write; fullscreen"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox allow-modals allow-presentation"
+              allow="autoplay; clipboard-read; clipboard-write; fullscreen; display-capture"
             />
             <div className="absolute bottom-2 right-2 z-[2] rounded-md bg-white/95 px-2 py-1 text-[10px] shadow dark:bg-slate-900/95">
               <a
@@ -43,7 +46,10 @@ export default function LiveView({ session }: { session: KernelSession }) {
                 Open stream in tab
               </a>
               <span className="mx-1.5 text-slate-400">·</span>
-              <span className="text-slate-600 dark:text-slate-400">if stuck, provider may block iframe</span>
+              <span className="text-slate-600 dark:text-slate-400">
+                If blank, widen CSP (<code className="text-[9px]">frame-src</code> /{" "}
+                <code className="text-[9px]">connect-src</code>) or open tab
+              </span>
             </div>
           </div>
         ) : (
@@ -78,6 +84,7 @@ export default function LiveView({ session }: { session: KernelSession }) {
             </div>
           </>
         )}
+      </div>
       </div>
     </div>
   );

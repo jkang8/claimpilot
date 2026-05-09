@@ -1,3 +1,4 @@
+import { EyeOff } from "lucide-react";
 import type { AgentBrief, ChatMessage } from "../types";
 
 interface Props {
@@ -7,7 +8,7 @@ interface Props {
 
 export default function IntakePanel({ chat, brief }: Props) {
   return (
-    <aside className="flex min-h-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
+    <aside className="flex min-h-0 flex-col border-r border-[var(--glass-1-border)] bg-white/20 dark:bg-slate-950/20">
       <SectionHeader title="Intake" subtitle="Conversation → brief" />
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
         <div className="flex flex-col gap-2">
@@ -32,7 +33,7 @@ function SectionHeader({
   subtitle: string;
 }) {
   return (
-    <div className="flex items-baseline justify-between border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
+    <div className="flex items-baseline justify-between border-b border-[var(--glass-1-border)] px-3 py-2.5">
       <h2 className="text-[13px] font-semibold">{title}</h2>
       <span className="text-[10px] text-slate-500 dark:text-slate-500">
         {subtitle}
@@ -49,7 +50,7 @@ function Message({ message }: { message: ChatMessage }) {
         className={`max-w-[85%] rounded-2xl px-3 py-1.5 text-[12px] leading-relaxed ${
           isUser
             ? "bg-indigo-500 text-white dark:bg-indigo-500/90"
-            : "bg-slate-100 text-slate-900 dark:bg-slate-800/80 dark:text-slate-100"
+            : "bg-white/60 text-slate-900 backdrop-blur-sm dark:bg-slate-800/50 dark:text-slate-100"
         }`}
       >
         {message.content}
@@ -60,8 +61,8 @@ function Message({ message }: { message: ChatMessage }) {
 
 function BriefCard({ brief }: { brief: AgentBrief }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900/60 dark:shadow-none">
-      <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2 dark:border-slate-800">
+    <div className="glass-2 glass-sheen rounded-xl">
+      <div className="flex items-center justify-between border-b border-[var(--glass-1-border)] px-3 py-2">
         <div className="flex items-center gap-1.5">
           <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300">
             AgentBrief
@@ -75,7 +76,7 @@ function BriefCard({ brief }: { brief: AgentBrief }) {
         </span>
       </div>
 
-      <div className="space-y-2.5 px-3 py-2.5 text-[11.5px]">
+      <div className="relative z-[1] space-y-2.5 px-3 py-2.5 text-[11.5px]">
         <div>
           <div className="text-[10px] uppercase tracking-wide text-slate-500">
             Program
@@ -124,16 +125,20 @@ function BriefCard({ brief }: { brief: AgentBrief }) {
           <div className="text-[10px] uppercase tracking-wide text-slate-500">
             Field mapping
           </div>
-          <div className="mt-1 grid grid-cols-1 gap-px overflow-hidden rounded-md bg-slate-200 font-mono text-[10.5px] dark:bg-slate-800/60">
+          <div className="mt-1 grid grid-cols-1 gap-px overflow-hidden rounded-md bg-[var(--glass-1-border)] font-mono text-[10.5px]">
             {Object.entries(brief.field_mapping).map(([k, v]) => (
               <div
                 key={k}
-                className="flex items-center justify-between bg-white px-2 py-1 dark:bg-slate-900/80"
+                className="flex items-center justify-between bg-white/70 px-2 py-1 dark:bg-slate-900/60"
               >
                 <span className="text-slate-500 dark:text-slate-400">{k}</span>
-                <span className="text-slate-900 dark:text-slate-200">
-                  {String(v)}
-                </span>
+                {String(v) === "[REDACTED]" ? (
+                  <RedactionBar />
+                ) : (
+                  <span className="text-slate-900 dark:text-slate-200">
+                    {String(v)}
+                  </span>
+                )}
               </div>
             ))}
           </div>
@@ -143,16 +148,34 @@ function BriefCard({ brief }: { brief: AgentBrief }) {
   );
 }
 
+function RedactionBar() {
+  return (
+    <span className="flex items-center gap-1">
+      <EyeOff size={9} className="text-slate-400 dark:text-slate-600" />
+      <span
+        aria-label="redacted"
+        className="inline-block h-3 w-16 select-none rounded-[2px]"
+        style={{
+          backgroundColor: "#09090b",
+          backgroundImage:
+            "radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1px)",
+          backgroundSize: "3px 3px",
+        }}
+      />
+    </span>
+  );
+}
+
 function Composer() {
   return (
-    <div className="border-t border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-900/40">
-      <div className="flex items-end gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 focus-within:border-indigo-500 dark:border-slate-700 dark:bg-slate-950">
+    <div className="border-t border-[var(--glass-1-border)] bg-white/30 p-2.5 backdrop-blur-sm dark:bg-slate-900/30">
+      <div className="flex items-end gap-2 rounded-lg border border-[var(--glass-2-border)] bg-white/60 px-2.5 py-1.5 focus-within:border-[var(--cp-accent)] dark:bg-slate-950/60">
         <textarea
           rows={1}
           placeholder="Ask a follow-up…"
           className="flex-1 resize-none bg-transparent text-[12px] text-slate-900 placeholder:text-slate-500 focus:outline-none dark:text-slate-100"
         />
-        <button className="rounded-md bg-indigo-500 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-400">
+        <button className="rounded-md bg-indigo-500 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-400 dark:bg-indigo-600 dark:hover:bg-indigo-500">
           Send
         </button>
       </div>

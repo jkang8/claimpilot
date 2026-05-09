@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from claimpilot.contracts import AgentBrief, PersonaFixture
 
-DEFAULT_CA_SNAP_CALFRESH_ENTRY = "https://www.benefitcal.com"
+# California BenefitsCal portal (SNAP / related programs) — use apex ``benefitscal.com``.
+DEFAULT_CA_SNAP_CALFRESH_ENTRY = "https://benefitscal.com/"
 
 
 def resolve_portal_entry_url(
@@ -34,6 +35,13 @@ def render_cua_user_text(brief: AgentBrief) -> str:
         dest = str(brief.goal_entry_url).strip()
         lines += [
             f"The browser harness targets {dest}; do not stall on unrelated placeholder domains.",
+            (
+                "Open that URL as the first meaningful navigation step and "
+                "stay on BenefitsCal-equivalent County flows anchored at "
+                f"{dest} — do not substitute getcalfresh.org, unrelated "
+                "search results, or third-party wrappers as the landing "
+                "experience unless the operator says so."
+            ),
             "Use computer_use on every turn until the workflow needs human input.",
             "",
         ]
@@ -103,7 +111,8 @@ def build_agent_brief(
         f"Assist {persona.display_name}'s eligibility workflow for programs: {programs}. "
         f"Household: {hh} member(s); state {persona.state}. "
         "Progress through informational and application screens typical of SNAP screening "
-        "in BenefitsCal-like flows, entering intake values where fields match expectations, "
+        "on the BenefitsCal portal (benefitcal.com flows), entering intake values where "
+        "fields match expectations, "
         "stopping before any binding submit."
     )
 

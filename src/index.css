@@ -5,6 +5,49 @@
 @theme {
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  /* JetBrains Mono — only for run-log / stoppedBecause narrative text */
+  --font-log: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+}
+
+/* ── Palette ──────────────────────────────────────────────────────────── */
+:root {
+  --cp-ink-950: hsl(222 27% 8%);
+  --cp-ink-50:  hsl(220 20% 98%);
+  --cp-accent:      hsl(221 83% 58%);   /* trust blue */
+  --cp-accent-warm: hsl(35 92% 58%);    /* agent-active amber */
+  --cp-success: hsl(152 60% 42%);
+  --cp-warn:    hsl(35 92% 52%);
+  --cp-danger:  hsl(0 72% 55%);
+
+  /* Glass surface tokens — light */
+  --glass-1-bg:     hsl(220 30% 100% / 0.55);
+  --glass-2-bg:     hsl(220 30% 100% / 0.72);
+  --glass-3-bg:     hsl(220 30% 100% / 0.86);
+  --glass-1-border: hsl(220 20% 80% / 0.45);
+  --glass-2-border: hsl(220 20% 80% / 0.6);
+  --glass-blur-1: 8px;
+  --glass-blur-2: 16px;
+  --glass-blur-3: 24px;
+  --glass-sheen: linear-gradient(180deg, hsl(0 0% 100% / 0.6) 0%, hsl(0 0% 100% / 0) 40%);
+
+  /* Ambient backdrop — gives glass something to refract */
+  --cp-backdrop:
+    radial-gradient(1200px 600px at 10% -10%, hsl(221 83% 88% / 0.6), transparent 60%),
+    radial-gradient(900px 500px at 110% 20%, hsl(190 80% 88% / 0.5), transparent 60%),
+    hsl(220 40% 97%);
+}
+
+html.dark {
+  --glass-1-bg:     hsl(222 27% 14% / 0.55);
+  --glass-2-bg:     hsl(222 27% 16% / 0.7);
+  --glass-3-bg:     hsl(222 27% 18% / 0.84);
+  --glass-1-border: hsl(220 20% 60% / 0.18);
+  --glass-2-border: hsl(220 20% 70% / 0.22);
+  --glass-sheen: linear-gradient(180deg, hsl(0 0% 100% / 0.08) 0%, hsl(0 0% 100% / 0) 40%);
+  --cp-backdrop:
+    radial-gradient(1200px 600px at 10% -10%, hsl(221 83% 22% / 0.7), transparent 60%),
+    radial-gradient(900px 500px at 110% 20%, hsl(190 80% 18% / 0.6), transparent 60%),
+    hsl(222 27% 9%);
 }
 
 html, body, #root {
@@ -16,4 +59,58 @@ html {
 }
 html.dark {
   color-scheme: dark;
+}
+
+body {
+  background: var(--cp-backdrop);
+  background-attachment: fixed;
+}
+
+/* ── Glass surfaces ────────────────────────────────────────────────────── */
+
+.glass-1 {
+  background: var(--glass-1-bg);
+  backdrop-filter: blur(var(--glass-blur-1)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--glass-blur-1)) saturate(140%);
+  border: 1px solid var(--glass-1-border);
+}
+
+.glass-2 {
+  background: var(--glass-2-bg);
+  backdrop-filter: blur(var(--glass-blur-2)) saturate(150%);
+  -webkit-backdrop-filter: blur(var(--glass-blur-2)) saturate(150%);
+  border: 1px solid var(--glass-2-border);
+}
+
+.glass-3 {
+  background: var(--glass-3-bg);
+  backdrop-filter: blur(var(--glass-blur-3)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur-3)) saturate(160%);
+  border: 1px solid var(--glass-2-border);
+}
+
+/* Sheen — top-edge specular highlight (the "edge of glass" feel) */
+.glass-sheen {
+  position: relative;
+  overflow: hidden;
+}
+.glass-sheen::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--glass-sheen);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ── Accent gradient — trust blue → agent-active amber ─────────────────── */
+
+.cp-gradient {
+  background: linear-gradient(135deg, var(--cp-accent), var(--cp-accent-warm));
+}
+
+/* Gradient border: wrap the target in a p-px div with this class */
+.cp-gradient-border {
+  background: linear-gradient(135deg, var(--cp-accent), var(--cp-accent-warm));
 }
