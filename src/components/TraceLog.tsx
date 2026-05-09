@@ -4,7 +4,7 @@ import { eventColor } from "./traceColor";
 export default function TraceLog({ trace }: { trace: TraceEvent[] }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-between border-y border-slate-200 bg-slate-50 px-4 py-1.5 dark:border-slate-800 dark:bg-slate-900/40">
+      <div className="flex items-center justify-between border-y border-[var(--glass-1-border)] bg-white/40 px-4 py-1.5 backdrop-blur-sm dark:bg-slate-900/30">
         <span className="text-[9.5px] uppercase tracking-wide text-slate-500">
           Typed trace · {trace.length} events
         </span>
@@ -47,7 +47,7 @@ function EventRow({ event }: { event: TraceEvent }) {
             </span>
           </div>
 
-          <div className="mt-1 text-[11.5px] leading-relaxed text-slate-800 dark:text-slate-200">
+          <div className="font-log mt-1 text-[11px] leading-relaxed text-slate-800 dark:text-slate-200">
             <EventBody event={event} />
           </div>
         </div>

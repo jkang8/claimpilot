@@ -1,3 +1,4 @@
+import { Moon, Sun } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchRunEnvelope, streamRunEnvelope } from "./api/dashboard";
 import IntakePanel from "./components/IntakePanel";
@@ -139,7 +140,7 @@ export default function App() {
   }, [dryRun, fixture, portalUrl]);
 
   return (
-    <div className="flex h-full flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex h-full flex-col text-slate-900 dark:text-slate-100">
       <Header
         session={run.session.session_id}
         theme={theme}
@@ -172,10 +173,10 @@ interface HeaderProps {
 
 function Header({ session, theme, onToggleTheme, apiStale }: HeaderProps) {
   return (
-    <header className="flex items-center justify-between border-b border-slate-200 bg-white/80 px-4 py-2.5 backdrop-blur dark:border-slate-800 dark:bg-slate-900/60">
+    <header className="flex items-center justify-between border-b border-[var(--glass-1-border)] px-4 py-2.5 glass-1" style={{ borderRadius: 0 }}>
       <div className="flex items-center gap-2.5">
-        <div className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-500/15 ring-1 ring-indigo-400/40 dark:bg-indigo-500/20">
-          <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-300">
+        <div className="cp-gradient flex h-6 w-6 items-center justify-center rounded-md shadow-sm">
+          <span className="text-xs font-semibold text-white">
             C
           </span>
         </div>
@@ -189,7 +190,7 @@ function Header({ session, theme, onToggleTheme, apiStale }: HeaderProps) {
         </div>
       </div>
       <div className="flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400">
-        <span className="hidden rounded-md border border-slate-200 bg-white px-1.5 py-1 font-mono sm:inline-block dark:border-slate-700 dark:bg-slate-800/60">
+        <span className="hidden rounded-md border border-[var(--glass-2-border)] bg-white/40 px-1.5 py-1 font-mono backdrop-blur-sm sm:inline-block dark:bg-slate-800/30">
           {apiStale ? "api · …" : `session · ${session}`}
         </span>
         <span className="hidden items-center gap-1.5 sm:flex">
@@ -218,44 +219,9 @@ function ThemeToggle({
       onClick={onToggle}
       aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
       title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-      className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:border-slate-500 dark:hover:text-slate-100"
+      className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--glass-2-border)] bg-white/40 text-slate-600 backdrop-blur-sm hover:bg-white/60 hover:text-slate-900 dark:bg-slate-800/30 dark:text-slate-300 dark:hover:bg-slate-700/50 dark:hover:text-slate-100"
     >
-      {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+      {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
     </button>
-  );
-}
-
-function SunIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-    </svg>
-  );
-}
-
-function MoonIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-    </svg>
   );
 }

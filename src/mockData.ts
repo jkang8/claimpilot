@@ -53,6 +53,8 @@ export const mockBrief: AgentBrief = {
     "household.monthly_income_usd": 1800,
     "household.rent_usd": 2400,
     "applicant.has_dependents": true,
+    "applicant.ssn": "[REDACTED]",
+    "applicant.dob": "[REDACTED]",
   },
   escalation_rules: [
     "If asked for prior-month income → ask user.",
