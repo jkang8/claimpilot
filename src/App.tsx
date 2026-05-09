@@ -4,7 +4,7 @@ import { fetchRunEnvelope, streamRunEnvelope } from "./api/dashboard";
 import IntakePanel from "./components/IntakePanel";
 import RunPanel from "./components/RunPanel";
 import { mockBrief, mockChat, mockResult } from "./mockData";
-import type { AgentBrief, RunResult } from "./types";
+import type { AgentBrief, ChatMessage, RunResult } from "./types";
 
 type Theme = "light" | "dark";
 
@@ -22,18 +22,18 @@ export default function App() {
 
   const [brief, setBrief] = useState<AgentBrief>(mockBrief);
   const [run, setRun] = useState<RunResult>(mockResult);
+  const [chatHistory, setChatHistory] = useState<ChatMessage[]>(mockChat);
   const [fixture] = useState(DEFAULT_FIXTURE);
   const [portalUrl] = useState<string | null>(null);
-  const [dryRun, setDryRun] = useState(true);
 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [bootstrapLoading, setBootstrapLoading] = useState(true);
   const [runLoading, setRunLoading] = useState(false);
 
-  /** Dismiss stale `/api/run` replies (slow bootstrap dry-run vs faster live run). */
   const fetchGenRef = useRef(0);
-  /** Abandon in-flight streamed live runs on unmount or when superseded. */
   const abortRunRef = useRef<AbortController | null>(null);
+  /** Tracks which run_id's questions have already been pushed to chat. */
+  const surfacedRunRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => abortRunRef.current?.abort();
@@ -58,17 +58,21 @@ export default function App() {
           fixture,
           portal_url: portalUrl,
           dry_run: true,
-          max_steps: 60,
+          max_steps: 10,
         });
         if (cancelled || myGen !== fetchGenRef.current) return;
         setBrief(env.brief);
         setRun(env.run);
+        setChatHistory(mockChat);
+        surfacedRunRef.current = null;
         setLoadError(null);
       } catch (e) {
         if (!cancelled && myGen === fetchGenRef.current) {
           setLoadError(e instanceof Error ? e.message : "Could not reach ClaimPilot API");
           setBrief(mockBrief);
           setRun(mockResult);
+          setChatHistory(mockChat);
+          surfacedRunRef.current = null;
         }
       } finally {
         if (!cancelled) setBootstrapLoading(false);
@@ -79,65 +83,119 @@ export default function App() {
     };
   }, [fixture, portalUrl]);
 
-  const handleRun = useCallback(async () => {
-    const myGen = ++fetchGenRef.current;
-    abortRunRef.current?.abort();
-    const ac = new AbortController();
-    abortRunRef.current = ac;
-    setRunLoading(true);
-    try {
-      const entryUrlLive = dryRun
-        ? null
-        : (() => {
-            const u = portalUrl?.trim();
-            if (u && /^https?:\/\//i.test(u)) return u;
-            return null;
-          })();
-
-      const body = {
-        fixture,
-        portal_url: portalUrl,
-        dry_run: dryRun,
-        max_steps: 60,
-        entry_url: entryUrlLive,
-      };
-
-      let env;
-      if (dryRun) {
-        env = await fetchRunEnvelope(body);
-      } else {
-        env = await streamRunEnvelope(body, {
-          signal: ac.signal,
-          onStart: (snap) => {
-            if (myGen !== fetchGenRef.current) return;
-            setBrief(snap.brief);
-            setRun(snap.run);
-            setLoadError(null);
-          },
-          onSession: (snap) => {
-            if (myGen !== fetchGenRef.current) return;
-            setRun(snap.run);
-          },
-          onTrace: (snap) => {
-            if (myGen !== fetchGenRef.current) return;
-            setRun(snap.run);
-          },
-        });
-      }
-
-      if (myGen !== fetchGenRef.current) return;
-      setBrief(env.brief);
-      setRun(env.run);
-      setLoadError(null);
-    } catch (e) {
-      if (myGen !== fetchGenRef.current) return;
-      if (e instanceof Error && e.name === "AbortError") return;
-      setLoadError(e instanceof Error ? e.message : "Run request failed");
-    } finally {
-      if (abortRunRef.current === ac) abortRunRef.current = null;
-      setRunLoading(false);
+  /** Push agent questions into chat when a run pauses needing user input. */
+  useEffect(() => {
+    if (
+      run.stopped_because === "needs_user_input" &&
+      run.questions_for_user.length > 0 &&
+      surfacedRunRef.current !== run.run_id
+    ) {
+      surfacedRunRef.current = run.run_id;
+      const body = [
+        "I've paused and need your input before I can continue:",
+        "",
+        ...run.questions_for_user.map((q) => `• ${q}`),
+        "",
+        "Reply below and I'll pick up from here.",
+      ].join("\n");
+      setChatHistory((prev) => [
+        ...prev,
+        {
+          id: `agent_q_${run.run_id}`,
+          role: "assistant" as const,
+          content: body,
+          ts: new Date().toISOString(),
+        },
+      ]);
     }
-  }, [dryRun, fixture, portalUrl]);
+  }, [run]);
+
+  const fireRun = useCallback(
+    async (
+      overrides: { user_answers?: Record<string, string> } = {},
+    ) => {
+      const myGen = ++fetchGenRef.current;
+      abortRunRef.current?.abort();
+      const ac = new AbortController();
+      abortRunRef.current = ac;
+      setRunLoading(true);
+
+      const isDry = false;
+
+      try {
+        const entryUrlLive = isDry
+          ? null
+          : (() => {
+              const u = portalUrl?.trim();
+              if (u && /^https?:\/\//i.test(u)) return u;
+              return null;
+            })();
+
+        const body = {
+          fixture,
+          portal_url: portalUrl,
+          dry_run: isDry,
+          max_steps: 10,
+          entry_url: entryUrlLive,
+          user_answers: overrides.user_answers,
+        };
+
+        let env;
+        if (isDry) {
+          env = await fetchRunEnvelope(body);
+        } else {
+          env = await streamRunEnvelope(body, {
+            signal: ac.signal,
+            onStart: (snap) => {
+              if (myGen !== fetchGenRef.current) return;
+              setBrief(snap.brief);
+              setRun(snap.run);
+              setLoadError(null);
+            },
+            onSession: (snap) => {
+              if (myGen !== fetchGenRef.current) return;
+              setRun(snap.run);
+            },
+            onTrace: (snap) => {
+              if (myGen !== fetchGenRef.current) return;
+              setRun(snap.run);
+            },
+          });
+        }
+
+        if (myGen !== fetchGenRef.current) return;
+        setBrief(env.brief);
+        setRun(env.run);
+        setLoadError(null);
+      } catch (e) {
+        if (myGen !== fetchGenRef.current) return;
+        if (e instanceof Error && e.name === "AbortError") return;
+        setLoadError(e instanceof Error ? e.message : "Run request failed");
+      } finally {
+        if (abortRunRef.current === ac) abortRunRef.current = null;
+        setRunLoading(false);
+      }
+    },
+    [fixture, portalUrl],
+  );
+
+  const handleRun = useCallback(() => fireRun(), [fireRun]);
+
+  const handleSend = useCallback(
+    (text: string) => {
+      setChatHistory((prev) => [
+        ...prev,
+        {
+          id: `user_${Date.now()}`,
+          role: "user" as const,
+          content: text,
+          ts: new Date().toISOString(),
+        },
+      ]);
+      void fireRun({ user_answers: { user_reply: text } });
+    },
+    [fireRun],
+  );
 
   return (
     <div className="flex h-full flex-col text-slate-900 dark:text-slate-100">
@@ -148,15 +206,18 @@ export default function App() {
         apiStale={bootstrapLoading}
       />
       <main className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-[minmax(240px,340px)_1fr]">
-        <IntakePanel chat={mockChat} brief={brief} />
+        <IntakePanel
+          chat={chatHistory}
+          brief={brief}
+          onSend={handleSend}
+          disabled={runLoading}
+        />
         <RunPanel
           result={run}
           fixture={fixture}
-          dryRun={dryRun}
           runLoading={runLoading || bootstrapLoading}
           bootstrapLoading={bootstrapLoading}
           loadError={loadError}
-          onDryRunChange={setDryRun}
           onRun={handleRun}
         />
       </main>

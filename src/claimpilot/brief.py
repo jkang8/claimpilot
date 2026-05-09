@@ -70,6 +70,12 @@ def render_cua_user_text(brief: AgentBrief) -> str:
             f"instead of inventing answers."
         ),
     ]
+
+    if brief.user_answers:
+        lines += ["", "User-provided answers to questions raised during a prior run:"]
+        for label, answer in brief.user_answers.items():
+            lines.append(f"- {label}: {answer}")
+
     return "\n".join(lines)
 
 
@@ -77,6 +83,7 @@ def build_agent_brief(
     persona: PersonaFixture,
     *,
     portal_entry_url: str | None = None,
+    user_answers: dict[str, str] | None = None,
 ) -> AgentBrief:
     """Map a persona fixture to an AgentBrief (golden-path oriented, demo-safe)."""
 
@@ -124,4 +131,5 @@ def build_agent_brief(
         hard_constraints=constraints,
         field_mapping=mapping,
         unknown_field_policy="pause",
+        user_answers=user_answers or {},
     )

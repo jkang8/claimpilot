@@ -967,7 +967,7 @@ def run_browser_cua_loop(
     brief: AgentBrief,
     *,
     entry_url_override: str | None = None,
-    max_steps: int = 60,
+    max_steps: int = 10,
     model: str = "tzafon.northstar-cua-fast",
     viewport: Viewport | None = None,
     emit: Callable[[str], None] | None = None,
