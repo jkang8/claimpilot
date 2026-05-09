@@ -114,6 +114,67 @@ def _redact_typed_text_for_run_result(
     return s[:80] + "…" if len(s) > 80 else s
 
 
+def _try_kernel_benefitscal_terms_gate(port: object, emit: Callable[[str], None]) -> None:
+    """Kernel-only: best-effort BenefitsCal **Use Terms** / **I ACCEPT**.
+
+    No-ops when the interstitial is absent (e.g. straight to dashboard). Never raises;
+    a failed click after detection is treated as skipped so the CUA loop always continues.
+    """
+
+    fn = getattr(port, "try_accept_benefitscal_terms", None)
+    if not callable(fn):
+        return
+    out = fn()
+    if not isinstance(out, dict):
+        return
+    if out.get("accepted"):
+        emit("terms: BenefitsCal 'I ACCEPT' clicked (Use Terms gate)")
+        return
+    if out.get("ok") and out.get("skipped"):
+        return
+    if not out.get("ok"):
+        err = str(out.get("err", ""))[:220]
+        if err:
+            emit(f"terms: BenefitsCal accept attempt failed: {err}")
+
+
+def _try_kernel_benefitscal_dashboard_gate(port: object, emit: Callable[[str], None]) -> None:
+    """Kernel-only: from the post-login dashboard, drive into the Apply for Benefits flow.
+
+    Tries the in-card ``Start a new application`` link first; if the React-router click
+    does not navigate off the dashboard within the wait budget, the helper falls back to
+    a direct ``page.goto(/ApplyForBenefits/ABHLT)``. No-ops when not on the dashboard.
+    Never raises so the CUA loop always continues and Northstar can take over.
+    """
+
+    fn = getattr(port, "try_apply_for_benefits_from_dashboard", None)
+    if not callable(fn):
+        return
+    out = fn()
+    if not isinstance(out, dict):
+        return
+    via = str(out.get("via") or "")
+    final_url = str(out.get("final_url") or "")[:200]
+    if out.get("navigated"):
+        if via == "goto_fallback":
+            emit(
+                "dashboard: BenefitsCal click did not navigate — forced goto into "
+                f"Apply for Benefits flow ({final_url})"
+            )
+        else:
+            emit(
+                "dashboard: BenefitsCal 'Start a new application' click navigated "
+                f"into Apply for Benefits flow ({final_url})"
+            )
+        return
+    if out.get("ok") and out.get("skipped"):
+        return
+    if not out.get("ok"):
+        err = str(out.get("err", ""))[:220]
+        if err:
+            emit(f"dashboard: BenefitsCal apply attempt failed: {err}")
+
+
 def _run_browser_cua_iteration(
     client: Lightcone,
     *,
@@ -273,6 +334,9 @@ def _run_browser_cua_iteration(
                 timeline.advance(1, gap_ms=40)
                 trace_row_offset += 1
 
+        _try_kernel_benefitscal_terms_gate(port, emit)
+        _try_kernel_benefitscal_dashboard_gate(port, emit)
+
         mfa_dom = getattr(port, "detect_benefitscal_email_mfa", None)
         if callable(mfa_dom) and mfa_dom():
             emit("mfa: BenefitsCal email verification gate detected (DOM, pre-model)")
@@ -424,6 +488,9 @@ def _run_browser_cua_iteration(
                     fields_touched=touched.copy(),
                     questions_for_user=[],
                 )
+
+            _try_kernel_benefitscal_terms_gate(port, emit)
+            _try_kernel_benefitscal_dashboard_gate(port, emit)
 
             mfa_dom = getattr(port, "detect_benefitscal_email_mfa", None)
             if callable(mfa_dom) and mfa_dom():
