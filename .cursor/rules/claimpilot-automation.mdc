@@ -1,0 +1,12 @@
+---
+description: Kernel browser sessions, CUA loop, timeouts, submit gate implementation
+globs: **/*.{ts,tsx,py,js,mjs}
+alwaysApply: false
+---
+
+# Automation path
+
+- **Loop:** screenshot (or Kernel snapshot) → model proposes action → validate against allowlist → execute in browser → repeat. Cap **max steps** and wall-clock timeout; bail with **`RunResult.stoppedBecause`**.
+- **Submit gate:** Ignore or refuse model actions that perform **final application submit** / legally binding confirmations; align with **`AgentBrief.hardConstraints`**.
+- **Observability:** Structured step logs suitable for recap (field labels, not raw secrets). Prefer deterministic **action schema** parsing over freeform shell from the model.
+- **Failures:** Prefer explicit “paused for user” over silent retries spamming the portal.

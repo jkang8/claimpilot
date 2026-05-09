@@ -1,0 +1,12 @@
+---
+description: ClaimPilot product context, safety, and stack for all work in this repo
+alwaysApply: true
+---
+
+# ClaimPilot
+
+- **What:** Agent drives **real benefit-portal UIs** (SNAP/Medicaid-style flows); user watches; **no final submit** without explicit human review.
+- **Split:** Kernel + CUA loop = browser execution and step loop; schema / brief / eligibility copy / recap = structured intent and human-facing output. Hand off via stable **`AgentBrief` → `RunResult`** shapes.
+- **Safety:** Block or refuse **final submit** actions in automation; redact PII in logs and judge-facing text; eligibility output is **non-authoritative** (“likely” / demo disclaimers).
+- **Scope:** Ship a **golden path** first; mocks or static pages are fine when portals block development.
+- **Code:** Minimal, focused diffs; match existing style; no unrelated refactors or extra docs unless asked.
