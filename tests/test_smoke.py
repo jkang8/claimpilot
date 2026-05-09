@@ -55,6 +55,8 @@ def test_render_cua_includes_optional_benefitscal_login() -> None:
     assert "BenefitsCal" in text
     low = text.lower()
     assert "submit" in low and "username" in low
+    assert "helpful tips" in low and "common_continue" in low
+    assert "application process overview" in low and "begin" in low
 
 
 def test_render_cua_includes_portal_validation_when_passed() -> None:

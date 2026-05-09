@@ -26,8 +26,12 @@ from claimpilot.cua_loop import (
     _run_browser_cua_iteration,
 )
 from claimpilot.kernel_mfa_hold import hold_browser_for_mfa
+from claimpilot.kernel_playwright_dashboard import (
+    run_playwright_apply_for_benefits_from_dashboard,
+)
 from claimpilot.kernel_playwright_login import run_playwright_login_seed
 from claimpilot.kernel_playwright_mfa import run_playwright_mfa_probe
+from claimpilot.kernel_playwright_terms import run_playwright_accept_benefitscal_terms
 
 log = logging.getLogger(__name__)
 
@@ -357,6 +361,27 @@ class KernelBrowserPort:
         """True when BenefitsCal shows the email one-time code field (post-login MFA)."""
 
         return run_playwright_mfa_probe(
+            playwright_execute=self._kernel.browsers.playwright.execute,
+            browser_id=self._browser_id,
+        )
+
+    def try_accept_benefitscal_terms(self) -> dict[str, Any]:
+        """If BenefitsCal **Use Terms** is shown, click **I ACCEPT**; otherwise no-op."""
+
+        return run_playwright_accept_benefitscal_terms(
+            playwright_execute=self._kernel.browsers.playwright.execute,
+            browser_id=self._browser_id,
+        )
+
+    def try_apply_for_benefits_from_dashboard(self) -> dict[str, Any]:
+        """From the BenefitsCal dashboard, drive into the Apply for Benefits flow.
+
+        Prefer **CONTINUE** on ``Finish Your Application`` when a draft exists; else
+        ``Start a new application`` on ``Apply for Benefits``; else ``page.goto``
+        of ``/ApplyForBenefits/ABHLT``. No-ops when not on the dashboard.
+        """
+
+        return run_playwright_apply_for_benefits_from_dashboard(
             playwright_execute=self._kernel.browsers.playwright.execute,
             browser_id=self._browser_id,
         )

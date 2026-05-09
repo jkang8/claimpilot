@@ -22,8 +22,13 @@ from claimpilot.contracts import AgentBrief
 from claimpilot.cua_loop import run_browser_cua_loop
 from claimpilot.personas import load_persona_fixture
 from claimpilot.simulate_cua import simulated_demo_run
-from claimpilot.kernel_mfa_hold import peek_held, pop_held
+from claimpilot.kernel_mfa_hold import peek_held
+from claimpilot.kernel_playwright_dashboard import (
+    APPLY_FOR_BENEFITS_URL,
+    run_playwright_apply_for_benefits_from_dashboard,
+)
 from claimpilot.kernel_playwright_mfa import run_playwright_mfa_submit
+from claimpilot.kernel_playwright_terms import run_playwright_accept_benefitscal_terms
 from claimpilot.ui_payloads import (
     agent_brief_ui,
     dry_run_placeholder,
@@ -278,15 +283,46 @@ def post_session_mfa(body: SessionMfaRequest) -> dict[str, Any]:
             detail=str(out.get("err") or out.get("step") or "mfa_submit_failed"),
         )
 
-    pop_held(sid)
-    try:
-        held.kernel.browsers.delete_by_id(held.browser_id)
-    except Exception:  # noqa: BLE001
-        pass
+    # BenefitsCal post-MFA chain is: Use Terms → Dashboard → (link) Apply for Benefits.
+    # The CUA loop already returned with ``mfa_email_code_required`` (browser held alive),
+    # so the in-loop gates can't fire. Drive the deterministic gates here so we land on
+    # ``/ApplyForBenefits/ABHLT`` regardless of whether the React-router click sticks.
+    terms_out = run_playwright_accept_benefitscal_terms(
+        playwright_execute=held.kernel.browsers.playwright.execute,
+        browser_id=held.browser_id,
+    )
+    dashboard_out = run_playwright_apply_for_benefits_from_dashboard(
+        playwright_execute=held.kernel.browsers.playwright.execute,
+        browser_id=held.browser_id,
+    )
+
+    # Keep the held entry + Kernel browser alive after MFA so a follow-up resume
+    # endpoint can pick the session back up on the apply page (Northstar continues
+    # from there). The Kernel browser will eventually expire via ``timeout_seconds``.
+    apply_landed = bool(dashboard_out.get("navigated"))
+    final_url = str(dashboard_out.get("final_url") or "")
     return {
         "ok": True,
         "step": out.get("step"),
-        "detail": "Verification code submitted; the portal should continue (e.g. dashboard).",
+        "browser_alive": True,
+        "session_id": sid,
+        "apply_url": APPLY_FOR_BENEFITS_URL,
+        "terms": {
+            "accepted": bool(terms_out.get("accepted")),
+            "skipped": bool(terms_out.get("skipped")),
+            "reason": terms_out.get("reason"),
+        },
+        "dashboard": {
+            "clicked": bool(dashboard_out.get("clicked")),
+            "navigated": apply_landed,
+            "via": dashboard_out.get("via"),
+            "final_url": final_url,
+        },
+        "detail": (
+            f"Verification code submitted; portal driven to {final_url or 'application flow'}."
+            if apply_landed
+            else "Verification code submitted; portal should continue (e.g. dashboard)."
+        ),
     }
 
 

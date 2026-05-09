@@ -106,6 +106,27 @@ def render_cua_user_text(
                 "both boxes are readable; dismiss cookie/consent covers with one deliberate "
                 "Accept/Continue—not random page hits."
             ),
+            (
+                "- Apply flow — **Application Process Overview** (h1 like \"Ready to do this? "
+                "Here's how it works.\"): click **BEGIN** once — ``button.ux-btn-primary`` "
+                "labeled BEGIN (often near ``#beginBtn``) — not header nav or external links."
+            ),
+            (
+                "- Apply flow — **Helpful Tips** (page title \"Tips to Fill out an Application\", "
+                "or h1 ``#helpful_header`` \"Helpful Tips\"): informational only. The real control "
+                "is **Next** at the **bottom** of the page in ``.ux-btn-group-nxt-summary`` — "
+                "``button.ux-btn-primary`` with ``name=\"common_continue\"`` (right side, next to "
+                "the back chevron). Ignore the decorative **Next** styling mid-page in tip cards; "
+                "it is not the submit control. Click the bottom **Next** once to continue. "
+                "This is not agency filing."
+            ),
+            (
+                "- Inside the multi-step wizard: after filling fields, scroll so the **bottom** "
+                "action bar is visible and click **Next** there (``common_continue`` when present); "
+                "**Back** is the chevron ``ux-button-icon`` on the left of that bar — not final "
+                "submit. On unknown required fields, terminate and ask the operator; never invent "
+                "SSNs, A-numbers, or income."
+            ),
             "",
         ]
 
@@ -147,8 +168,9 @@ def render_cua_user_text(
             "old codes."
         ),
         (
-            "3. After authentication, work intake / eligibility screens using mapped fields; "
-            "respect unknown_field_policy when data is missing."
+            "3. After authentication, clear informational gates (**BEGIN**, **Helpful Tips** → "
+            "**Next**), then work intake / application screens using mapped fields; respect "
+            "unknown_field_policy when data is missing (terminate and ask the operator)."
         ),
         "4. Stop at preview or review — never final submit, e-sign, or send the application.",
         "",
@@ -286,8 +308,10 @@ def build_agent_brief(
         f"Household: {hh} member(s); state {persona.state}. "
         "Treat the BenefitsCal login screen as the starting point unless already authenticated: "
         "enter credentials in the Email and Password fields when supplied, resolve MFA "
-        "by asking the operator for verification codes—then move through SNAP-style screening, "
-        "using intake values where appropriate. Stop at summary/review; filing is human-only."
+        "by asking the operator for verification codes—then advance past apply intro screens "
+        "(**BEGIN** on overview, **Next** on Helpful Tips) and move through SNAP-style questions "
+        "using intake values where appropriate; pause with terminate for any required field "
+        "not in intake. Stop at summary/review; filing is human-only."
     )
 
     resolved_entry = resolve_portal_entry_url(persona, portal_entry_url)
