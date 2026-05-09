@@ -1,4 +1,7 @@
 .env
+.env.local
+
+# python / backend
 .venv/
 __pycache__/
 *.py[cod]
@@ -6,3 +9,11 @@ __pycache__/
 .ruff_cache/
 dist/
 *.egg-info/
+
+# js / frontend build / deps
+node_modules
+.vite
+
+# editor / os
+.DS_Store
+*.log
