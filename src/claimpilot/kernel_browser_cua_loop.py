@@ -376,10 +376,9 @@ class KernelBrowserPort:
     def try_apply_for_benefits_from_dashboard(self) -> dict[str, Any]:
         """From the BenefitsCal dashboard, drive into the Apply for Benefits flow.
 
-        Click the **Start a new application** card link; if the React-router click
-        does not navigate off the dashboard within the wait budget, fall back to a
-        direct ``page.goto`` of ``/ApplyForBenefits/ABHLT``. No-ops when not on
-        the dashboard.
+        Prefer **CONTINUE** on ``Finish Your Application`` when a draft exists; else
+        ``Start a new application`` on ``Apply for Benefits``; else ``page.goto``
+        of ``/ApplyForBenefits/ABHLT``. No-ops when not on the dashboard.
         """
 
         return run_playwright_apply_for_benefits_from_dashboard(

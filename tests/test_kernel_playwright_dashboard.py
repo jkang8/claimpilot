@@ -13,6 +13,13 @@ def test_apply_url_constant_is_canonical_apply_for_benefits_landing() -> None:
     assert APPLY_FOR_BENEFITS_URL.startswith("https://benefitscal.com/")
 
 
+def test_dashboard_typescript_handles_finish_your_application_continue() -> None:
+    src = benefitscal_dashboard_apply_typescript()
+    assert "finish" in src.lower() and "your" in src.lower() and "application" in src.lower()
+    assert "continue_apply" in src
+    assert "continue apply for benefits flow" in src.lower()
+
+
 def test_dashboard_typescript_mentions_apply_link_and_dashboard_heuristics() -> None:
     src = benefitscal_dashboard_apply_typescript()
     # Card-scoped click target.

@@ -141,9 +141,9 @@ def _try_kernel_benefitscal_terms_gate(port: object, emit: Callable[[str], None]
 def _try_kernel_benefitscal_dashboard_gate(port: object, emit: Callable[[str], None]) -> None:
     """Kernel-only: from the post-login dashboard, drive into the Apply for Benefits flow.
 
-    Tries the in-card ``Start a new application`` link first; if the React-router click
-    does not navigate off the dashboard within the wait budget, the helper falls back to
-    a direct ``page.goto(/ApplyForBenefits/ABHLT)``. No-ops when not on the dashboard.
+    Tries **CONTINUE** on an in-progress ``Finish Your Application`` card, then the
+    ``Start a new application`` link on ``Apply for Benefits``, then a direct
+    ``page.goto(/ApplyForBenefits/ABHLT)``. No-ops when not on the dashboard.
     Never raises so the CUA loop always continues and Northstar can take over.
     """
 
@@ -160,6 +160,11 @@ def _try_kernel_benefitscal_dashboard_gate(port: object, emit: Callable[[str], N
             emit(
                 "dashboard: BenefitsCal click did not navigate — forced goto into "
                 f"Apply for Benefits flow ({final_url})"
+            )
+        elif via == "continue_apply":
+            emit(
+                "dashboard: BenefitsCal CONTINUE (Finish Your Application) navigated "
+                f"into apply flow ({final_url})"
             )
         else:
             emit(

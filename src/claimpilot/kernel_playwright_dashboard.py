@@ -5,14 +5,18 @@ When the dashboard is **not** shown (e.g. still on terms / MFA / inside the appl
 flow), the script returns ``{ ok: true, skipped: true }`` and does nothing.
 
 When the dashboard is shown we want a *deterministic* hand-off into the application
-experience, not just a hopeful click. The ``Start a new application`` link in the
-**Apply for Benefits** todo card has ``href="/"`` (the SPA intercepts it via React
-Router), so a stalled / re-rendered card can leave the click as a no-op. We therefore:
+experience. BenefitsCal varies the first todo card:
 
-1. Click the card link.
-2. Wait briefly for the URL to leave the dashboard.
-3. If we're still on the dashboard, force ``page.goto`` to the canonical
-   ``ApplyForBenefits`` landing URL so the demo always lands on the application flow.
+- **In-progress:** heading ``Finish Your Application`` and a **CONTINUE** button
+  (``aria-label`` contains ``Continue Apply For Benefits Flow``).
+- **New:** heading ``Apply for Benefits`` and link **Start a new application**
+  (often ``href="/"`` — React Router).
+
+We therefore try, in order:
+
+1. **CONTINUE** on the finish-application card (resume an existing draft).
+2. **Start a new application** on the apply card (fresh flow).
+3. If still on the dashboard, ``page.goto`` the canonical ``ApplyForBenefits`` URL.
 
 A failed click after detection still resolves with ``ok: true`` so the CUA loop never
 blocks on this optional step.
@@ -35,10 +39,10 @@ APPLY_FOR_BENEFITS_URL = "https://benefitscal.com/ApplyForBenefits/ABHLT"
 def benefitscal_dashboard_apply_typescript(
     apply_url: str = APPLY_FOR_BENEFITS_URL,
 ) -> str:
-    """If the BenefitsCal dashboard is shown, click **Start a new application**; else no-op.
+    """If the BenefitsCal dashboard is shown, enter the apply flow; else no-op.
 
-    Falls back to ``page.goto(apply_url)`` if the click does not navigate off the
-    dashboard within the wait budget.
+    Tries **CONTINUE** on ``Finish Your Application``, then **Start a new application**
+    on ``Apply for Benefits``, then ``page.goto(apply_url)``.
     """
 
     apply_url_lit = json.dumps(apply_url)
@@ -81,44 +85,69 @@ const offDashboard = (u) => {{
 }};
 let clicked = false;
 let clickErr = '';
-// Scope the click to the "Apply for Benefits" todo card so we don't accidentally click
-// the "Link to an Existing Case" or "Anything else" rows that share similar markup.
-const card = page.locator('div.ux-card.todo-card').filter({{
+// 1) In-progress application — "Finish Your Application" + CONTINUE (primary path when a
+// draft exists; the first card is no longer "Apply for Benefits").
+const finishCard = page.locator('div.ux-card.todo-card').filter({{
+  has: page.getByRole('heading', {{ name: /finish\\s+your\\s+application/i }}),
+}}).first();
+if ((await finishCard.count()) > 0) {{
+  const contBtn = finishCard.getByRole('button', {{
+    name: /continue apply for benefits flow|^\\s*continue\\s*$/i,
+  }}).first();
+  if ((await contBtn.count()) > 0) {{
+    try {{
+      await contBtn.waitFor({{ state: 'visible', timeout: 8000 }});
+      await contBtn.scrollIntoViewIfNeeded().catch(() => {{}});
+      await contBtn.click({{ timeout: 12000 }});
+      clicked = true;
+      try {{
+        await page.waitForURL((u) => offDashboard(u.toString()), {{ timeout: 6000 }});
+      }} catch (_) {{}}
+      let u = page.url();
+      if (offDashboard(u)) {{
+        return {{
+          ok: true, skipped: false, clicked: true, navigated: true,
+          via: 'continue_apply', final_url: u, click_err: null,
+        }};
+      }}
+    }} catch (e) {{
+      clickErr = String(e);
+    }}
+  }}
+}}
+// 2) Fresh application — "Apply for Benefits" todo card + Start a new application.
+clicked = false;
+const applyCard = page.locator('div.ux-card.todo-card').filter({{
   has: page.getByRole('heading', {{ name: /^\s*Apply for Benefits\s*$/i }}),
 }}).first();
-if ((await card.count()) > 0) {{
-  const link = card.getByRole('link', {{ name: /start a new application/i }}).first();
+if ((await applyCard.count()) > 0) {{
+  const link = applyCard.getByRole('link', {{ name: /start a new application/i }}).first();
   if ((await link.count()) > 0) {{
     try {{
       await link.waitFor({{ state: 'visible', timeout: 8000 }});
       await link.scrollIntoViewIfNeeded().catch(() => {{}});
       await link.click({{ timeout: 12000 }});
       clicked = true;
+      try {{
+        await page.waitForURL((u) => offDashboard(u.toString()), {{ timeout: 6000 }});
+      }} catch (_) {{}}
+      let u2 = page.url();
+      if (offDashboard(u2)) {{
+        return {{
+          ok: true, skipped: false, clicked: true, navigated: true,
+          via: 'click', final_url: u2, click_err: clickErr || null,
+        }};
+      }}
     }} catch (e) {{
       clickErr = String(e);
     }}
   }} else {{
-    clickErr = 'no_start_link';
+    clickErr = clickErr || 'no_start_link';
   }}
 }} else {{
-  clickErr = 'no_apply_card';
+  clickErr = clickErr || 'no_apply_card';
 }}
-// Give React Router a moment to swap routes after the click before we judge.
-if (clicked) {{
-  try {{
-    await page.waitForURL((u) => offDashboard(u.toString()), {{ timeout: 6000 }});
-  }} catch (_) {{
-    // fall through to goto fallback
-  }}
-}}
-let finalUrl = page.url();
-if (offDashboard(finalUrl)) {{
-  return {{
-    ok: true, skipped: false, clicked: true, navigated: true,
-    via: 'click', final_url: finalUrl, click_err: clickErr || null,
-  }};
-}}
-// Click did not navigate (or no link found) — drive directly to the apply URL so
+// Still on dashboard — drive directly to the apply URL so
 // the demo lands on the application experience deterministically.
 try {{
   await page.goto(APPLY_URL, {{ waitUntil: 'domcontentloaded', timeout: 20000 }});
@@ -147,9 +176,9 @@ def run_playwright_apply_for_benefits_from_dashboard(
     """Best-effort hand-off from dashboard into the Apply for Benefits flow.
 
     Returns a dict with ``ok``, ``skipped``, ``clicked``, ``navigated``, ``via``
-    (``not_dashboard`` / ``click`` / ``goto_fallback`` / ``goto_failed``) and
-    ``final_url``. ``skipped`` is true when the dashboard was not detected or when
-    we could not navigate away from it.
+    (``not_dashboard`` / ``continue_apply`` / ``click`` / ``goto_fallback`` /
+    ``goto_failed``) and ``final_url``. ``skipped`` is true when the dashboard was
+    not detected or when we could not navigate away from it.
     """
 
     code = benefitscal_dashboard_apply_typescript(apply_url=apply_url)
