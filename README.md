@@ -21,16 +21,57 @@ Core handoff artifacts: **`AgentBrief`** (what to achieve, what never to click) 
 
 The codebase is early. Product intent and engineering defaults live in [CLAUDE.md](./CLAUDE.md). Cursor helpers live under [.cursor/rules](./.cursor/rules/).
 
+## Cursor: Lightcone MCP
+
+This repo includes [`.cursor/mcp.json`](.cursor/mcp.json), which starts the [**Lightcone MCP server**](https://docs.lightcone.ai/integrations/mcp/index.md) (`@tzafon/lightcone-mcp`) so Cursor Agent can drive a Lightcone browser session (`create_session`, `navigate`, `click`, `type`, `screenshot`, etc.).
+
+1. Copy [`.env.example`](.env.example) to `.env` and set **`TZAFON_API_KEY`** (your key from [Lightcone authentication](https://docs.lightcone.ai/guides/authentication/index.md)).
+2. **Restart Cursor** (or reload the window) after changing `.env` or `mcp.json`.
+3. **Settings → Tools & MCP**: confirm **`lightcone`** is enabled.
+4. In chat, use Agent with tools enabled; approve Lightcone tool calls unless you turned on auto-run.
+
+If you prefer shell-wide keys instead of a project `.env`, set `TZAFON_API_KEY` in your environment and optionally add `"env": { "TZAFON_API_KEY": "${env:TZAFON_API_KEY}" }` to that server entry in **`~/.cursor/mcp.json`** per [Cursor MCP interpolation](https://cursor.com/docs/mcp.md#config-interpolation).
+
+**Troubleshooting:** Output panel → **MCP Logs** (`Cmd+Shift+U` on Mac).
+
+**Verify API key (no MCP):** from the repo root:
+
+- `uv run python scripts/test_lightcone_auth.py` (**preferred** — uses [pydantic-settings](https://docs.pydantic.dev/latest/concepts/pydantic_settings/) + `.env`)
+- or `node scripts/test-lightcone-auth.mjs`
+
+Expect **`Lightcone chat API OK`** when the key is valid.
+
 ## Setup
 
 Secrets belong in `.env`, which is gitignored—do not commit API keys.
 
+Requirements: **[uv](https://docs.astral.sh/uv/)** and **Python 3.11+**.
+
 ```bash
-# When .env.example exists:
-# cp .env.example .env
+cp .env.example .env
+# Edit .env: TZAFON_API_KEY=... (Kernel / Anthropic lines optional until integrated)
+
+uv sync --extra dev
+uv run pytest
+uv run ruff check src tests
+
+uv run python -m claimpilot.export_schemas  # stdout: JSON Schema for PersonaFixture, AgentBrief, RunResult
 ```
 
-(Add package manager and install steps here once `package.json` or `pyproject.toml` lands.)
+Layout: **`src/claimpilot/`** (contracts + config); **`fixtures/`** (persona JSON); **`tests/`** smoke tests.
+
+## CLI (`uv run claimpilot …`)
+
+Examples (from repo root):
+
+```bash
+uv run claimpilot brief -f fixtures/oakland_snap.json
+uv run claimpilot render-cua -f fixtures/oakland_snap.json
+uv run claimpilot run-cua -f fixtures/oakland_snap.json \
+  --entry-url https://example.com --dry-run
+```
+
+`run-cua` without `--dry-run` starts a Lightcone **`browser`** session and runs Northstar via the Responses API (**costs API usage**). Use `--portal-url` or `--entry-url` to steer the opening navigation; **`blocked_url_fragments`** on **`AgentBrief`** plus built-in defaults block obvious submit-like URLs.
 
 ## License
 

@@ -1,0 +1,15 @@
+{
+  "id": "oakland_snap_demo",
+  "display_name": "Sample applicant (Oakland)",
+  "state": "CA",
+  "county": "Alameda",
+  "city": "Oakland",
+  "household_members": [
+    { "role": "applicant", "age": 32 },
+    { "role": "dependent", "age": 8 },
+    { "role": "dependent", "age": 5 }
+  ],
+  "estimated_monthly_income_usd": 2800,
+  "programs_of_interest": ["SNAP"],
+  "notes": "Demo persona only — anonymized; eligibility not determined."
+}

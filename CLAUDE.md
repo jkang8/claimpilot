@@ -32,4 +32,4 @@ Define early and keep stable during a sprint:
 
 ## Repo
 
-Greenfield unless noted; extend this file when stack and layout land.
+**Python ([uv](https://docs.astral.sh/uv/)),** `src/claimpilot/`: **`PersonaFixture`**, **`AgentBrief`**, **`RunResult`** in `contracts.py`; `build_agent_brief()` + `render_cua_user_text()` in `brief.py`; `run_browser_cua_loop()` (**Lightcone [`tzafon`](https://docs.lightcone.ai/) `browser`** + Responses CUA); `Safety` fragments in `safety.py`. CLI entry: `uv run claimpilot …`. Env: **`config.Settings`**. Export schema: `uv run python -m claimpilot.export_schemas`.

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "lightcone": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@tzafon/lightcone-mcp"],
+      "envFile": "${workspaceFolder}/.env"
+    }
+  }
+}
