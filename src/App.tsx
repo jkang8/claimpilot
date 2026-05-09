@@ -5,7 +5,12 @@ import IntakePanel from "./components/IntakePanel";
 import RunPanel from "./components/RunPanel";
 import { mockBriefs, mockChat, skeletonRunResult } from "./mockData";
 import type { AgentBrief, ChatMessage, RunResult, StoppedReason } from "./types";
-import { deriveWorkflowPhase } from "./workflowModel";
+import {
+  deriveWorkflowPhase,
+  mfaChatPrompt,
+  operatorInputChatPrompt,
+  questionsSuggestMfa,
+} from "./workflowModel";
 
 type Theme = "light" | "dark";
 
@@ -40,13 +45,12 @@ function buildRunStopMessage(run: RunResult): string | null {
         stopped_detail,
       ]);
     case "needs_user_input":
-      return [
-        "I've paused and need your input before I can continue:",
-        "",
-        ...questions_for_user.map((q) => `• ${q}`),
-        "",
-        "Reply below and I'll pick up from here.",
-      ].join("\n");
+      // Use the workflow-model prompts so MFA and operator-input cases
+      // are handled consistently — avoids duplicating these messages via mergedChat.
+      if (questionsSuggestMfa(questions_for_user)) {
+        return mfaChatPrompt(questions_for_user);
+      }
+      return operatorInputChatPrompt(questions_for_user);
     case "budget_exhausted":
       return withQuestions(
         [
@@ -220,7 +224,10 @@ export default function App() {
 
   const handleRun = useCallback(() => fireRun(), [fireRun]);
 
-  const handleConfirm = useCallback(() => setBrowserRevealed(true), []);
+  const handleConfirm = useCallback(() => {
+    setBrowserRevealed(true);
+    void fireRun();
+  }, [fireRun]);
 
   const handleChatSend = useCallback(
     async (text: string) => {
