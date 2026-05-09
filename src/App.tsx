@@ -1,10 +1,11 @@
 import { Moon, Sun } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchRunEnvelope, streamRunEnvelope } from "./api/dashboard";
+import { fetchRunEnvelope, postSessionMfa, streamRunEnvelope } from "./api/dashboard";
 import IntakePanel from "./components/IntakePanel";
 import RunPanel from "./components/RunPanel";
 import { mockBrief, mockChat, skeletonRunResult } from "./mockData";
 import type { AgentBrief, ChatMessage, RunResult } from "./types";
+import { deriveWorkflowPhase } from "./workflowModel";
 
 type Theme = "light" | "dark";
 
@@ -22,18 +23,17 @@ export default function App() {
 
   const [brief, setBrief] = useState<AgentBrief>(mockBrief);
   const [run, setRun] = useState<RunResult>(skeletonRunResult);
-  const [chatHistory, setChatHistory] = useState<ChatMessage[]>(mockChat);
   const [fixture] = useState(DEFAULT_FIXTURE);
   const [portalUrl] = useState<string | null>(null);
 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [bootstrapLoading, setBootstrapLoading] = useState(true);
   const [runLoading, setRunLoading] = useState(false);
+  const [chat, setChat] = useState<ChatMessage[]>(() => [...mockChat]);
+  const [chatSending, setChatSending] = useState(false);
 
   const fetchGenRef = useRef(0);
   const abortRunRef = useRef<AbortController | null>(null);
-  /** Tracks which run_id's questions have already been pushed to chat. */
-  const surfacedRunRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => abortRunRef.current?.abort();
@@ -63,16 +63,14 @@ export default function App() {
         if (cancelled || myGen !== fetchGenRef.current) return;
         setBrief(env.brief);
         setRun(env.run);
-        setChatHistory(mockChat);
-        surfacedRunRef.current = null;
+        setChat(mockChat);
         setLoadError(null);
       } catch (e) {
         if (!cancelled && myGen === fetchGenRef.current) {
           setLoadError(e instanceof Error ? e.message : "Could not reach ClaimPilot API");
           setBrief(mockBrief);
           setRun(skeletonRunResult);
-          setChatHistory(mockChat);
-          surfacedRunRef.current = null;
+          setChat(mockChat);
         }
       } finally {
         if (!cancelled) setBootstrapLoading(false);
@@ -82,33 +80,6 @@ export default function App() {
       cancelled = true;
     };
   }, [fixture, portalUrl]);
-
-  /** Push agent questions into chat when a run pauses needing user input. */
-  useEffect(() => {
-    if (
-      run.stopped_because === "needs_user_input" &&
-      run.questions_for_user.length > 0 &&
-      surfacedRunRef.current !== run.run_id
-    ) {
-      surfacedRunRef.current = run.run_id;
-      const body = [
-        "I've paused and need your input before I can continue:",
-        "",
-        ...run.questions_for_user.map((q) => `• ${q}`),
-        "",
-        "Reply below and I'll pick up from here.",
-      ].join("\n");
-      setChatHistory((prev) => [
-        ...prev,
-        {
-          id: `agent_q_${run.run_id}`,
-          role: "assistant" as const,
-          content: body,
-          ts: new Date().toISOString(),
-        },
-      ]);
-    }
-  }, [run]);
 
   const fireRun = useCallback(
     async (
@@ -181,20 +152,95 @@ export default function App() {
 
   const handleRun = useCallback(() => fireRun(), [fireRun]);
 
-  const handleSend = useCallback(
-    (text: string) => {
-      setChatHistory((prev) => [
-        ...prev,
-        {
-          id: `user_${Date.now()}`,
-          role: "user" as const,
-          content: text,
-          ts: new Date().toISOString(),
-        },
-      ]);
-      void fireRun({ user_answers: { user_reply: text } });
+  const handleChatSend = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      const ts = new Date().toISOString();
+      const userMsg: ChatMessage = {
+        id: `chat_u_${Date.now().toString(36)}`,
+        role: "user",
+        content: trimmed,
+        ts,
+      };
+      setChat((c) => [...c, userMsg]);
+
+      const phase = deriveWorkflowPhase(run, {
+        dryRun: false,
+        runLoading,
+        bootstrapLoading,
+      });
+      if (phase !== "two_factor_required") {
+        void fireRun({ user_answers: { user_reply: trimmed } });
+        return;
+      }
+
+      const sid = run.session.session_id?.trim();
+      if (!sid) {
+        setChat((c) => [
+          ...c,
+          {
+            id: `chat_a_${Date.now().toString(36)}`,
+            role: "assistant",
+            content: "No live browser session id is available yet — open a live run first.",
+            ts: new Date().toISOString(),
+          },
+        ]);
+        return;
+      }
+
+      const digits = trimmed.replace(/\D/g, "");
+      if (digits.length < 6) {
+        setChat((c) => [
+          ...c,
+          {
+            id: `chat_a_${Date.now().toString(36)}`,
+            role: "assistant",
+            content: "Paste at least 6 digits from your verification email.",
+            ts: new Date().toISOString(),
+          },
+        ]);
+        return;
+      }
+
+      setChatSending(true);
+      try {
+        const res = await postSessionMfa(sid, digits);
+        setRun((prev) => ({
+          ...prev,
+          questions_for_user: [],
+          stopped_detail:
+            res.detail ||
+            "Verification code submitted. Check the live view for the next portal screen.",
+        }));
+        setChat((c) => [
+          ...c,
+          {
+            id: `chat_a_${Date.now().toString(36)}`,
+            role: "assistant",
+            content:
+              res.detail ||
+              "Code submitted in the browser. The portal should continue (for example to your dashboard). The Kernel session was closed after submit.",
+            ts: new Date().toISOString(),
+          },
+        ]);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "MFA submit failed";
+        setChat((c) => [
+          ...c,
+          {
+            id: `chat_a_${Date.now().toString(36)}`,
+            role: "assistant",
+            content: msg,
+            ts: new Date().toISOString(),
+          },
+        ]);
+      } finally {
+        setChatSending(false);
+      }
     },
-    [fireRun],
+    [bootstrapLoading, fireRun, run, runLoading],
   );
 
   return (
@@ -207,10 +253,14 @@ export default function App() {
       />
       <main className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-[minmax(240px,340px)_1fr]">
         <IntakePanel
-          chat={chatHistory}
+          chat={chat}
           brief={brief}
-          onSend={handleSend}
-          disabled={runLoading}
+          run={run}
+          dryRun={false}
+          runLoading={runLoading}
+          bootstrapLoading={bootstrapLoading}
+          onChatSend={handleChatSend}
+          chatSending={chatSending}
         />
         <RunPanel
           result={run}

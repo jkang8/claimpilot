@@ -25,7 +25,9 @@ from claimpilot.cua_loop import (
     Viewport,
     _run_browser_cua_iteration,
 )
+from claimpilot.kernel_mfa_hold import hold_browser_for_mfa
 from claimpilot.kernel_playwright_login import run_playwright_login_seed
+from claimpilot.kernel_playwright_mfa import run_playwright_mfa_probe
 
 log = logging.getLogger(__name__)
 
@@ -314,11 +316,15 @@ class KernelBrowserPort:
         emit: Callable[[str], None],
         *,
         enabled: bool,
-    ) -> bool:
-        """Fill login via Kernel ``playwright.execute`` (BenefitsCal ``model`` locators)."""
+    ) -> dict[str, Any]:
+        """Log in via Kernel ``playwright.execute`` (BenefitsCal ``model`` locators).
+
+        Returns ``ok``, ``validation_messages`` (portal copy scraped after submit), and
+        optional ``step`` / ``err`` for observability.
+        """
 
         if not enabled:
-            return False
+            return {"ok": False, "validation_messages": [], "step": "disabled"}
         emit("playwright seed: locator-based login (Kernel execute)")
         out = run_playwright_login_seed(
             playwright_execute=self._kernel.browsers.playwright.execute,
@@ -329,11 +335,31 @@ class KernelBrowserPort:
         ok = bool(out.get("ok"))
         step = str(out.get("step", ""))
         err = str(out.get("err", ""))[:400]
+        lines = [
+            str(x).strip()
+            for x in (out.get("validation_messages") or [])
+            if str(x).strip()
+        ][:12]
+        for line in lines:
+            emit(f"playwright seed: portal_validation: {line[:320]}")
         if err:
             emit(f"playwright seed: ok={ok} step={step!r} err={err!r}")
         else:
             emit(f"playwright seed: ok={ok} step={step!r}")
-        return ok
+        return {
+            "ok": ok,
+            "validation_messages": lines,
+            "step": step,
+            "err": err or None,
+        }
+
+    def detect_benefitscal_email_mfa(self) -> bool:
+        """True when BenefitsCal shows the email one-time code field (post-login MFA)."""
+
+        return run_playwright_mfa_probe(
+            playwright_execute=self._kernel.browsers.playwright.execute,
+            browser_id=self._browser_id,
+        )
 
 
 def run_kernel_browser_cua_loop(
@@ -366,6 +392,7 @@ def run_kernel_browser_cua_loop(
     emit("starting Kernel browser + Lightcone Northstar CUA loop")
 
     kernel_client = Kernel(api_key=kernel_api_key.strip())
+    rr: RunResult | None = None
 
     profile_name = (kernel_browser_profile or "").strip()
     browser_kwargs: dict[str, Any] = {
@@ -393,7 +420,7 @@ def run_kernel_browser_cua_loop(
 
         port = KernelBrowserPort(kernel_client, sid, endpoints, (vw, vh))
 
-        return _run_browser_cua_iteration(
+        rr = _run_browser_cua_iteration(
             client,
             brief=brief,
             port=port,
@@ -408,11 +435,15 @@ def run_kernel_browser_cua_loop(
             portal_login_password=portal_login_password,
             playwright_seed_login=playwright_seed_login,
         )
+        if rr.stopped_because == "mfa_email_code_required" and sid:
+            hold_browser_for_mfa(sid, kernel_client, sid, (vw, vh))
+            emit(f"mfa: holding Kernel browser {sid} until code submitted via /api/session/mfa")
+        return rr
 
     except Exception as e:  # noqa: BLE001
         log.exception("Kernel CUA loop failed")
         msg = str(e)[:900]
-        return RunResult(
+        rr = RunResult(
             step_count=0,
             stopped_because=f"fatal:{type(e).__name__}",
             fields_touched={},
@@ -421,8 +452,9 @@ def run_kernel_browser_cua_loop(
             session_endpoints=dict(endpoints) if endpoints else None,
             step_events=[],
         )
+        return rr
     finally:
-        if sid is not None:
+        if sid is not None and (rr is None or rr.stopped_because != "mfa_email_code_required"):
             try:
                 kernel_client.browsers.delete_by_id(sid)
                 emit(f"terminated Kernel browser {sid}")

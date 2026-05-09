@@ -22,6 +22,8 @@ from claimpilot.contracts import AgentBrief
 from claimpilot.cua_loop import run_browser_cua_loop
 from claimpilot.personas import load_persona_fixture
 from claimpilot.simulate_cua import simulated_demo_run
+from claimpilot.kernel_mfa_hold import peek_held, pop_held
+from claimpilot.kernel_playwright_mfa import run_playwright_mfa_submit
 from claimpilot.ui_payloads import (
     agent_brief_ui,
     dry_run_placeholder,
@@ -90,6 +92,13 @@ class RunRequest(BriefRequest):
     user_answers: dict[str, str] | None = Field(
         None, description="User replies from a prior paused run, folded into the next brief."
     )
+
+
+class SessionMfaRequest(BaseModel):
+    """Submit a BenefitsCal email OTP for a Kernel session paused on ``mfa_email_code_required``."""
+
+    session_id: str = Field(..., min_length=4, description="Kernel browser id from the run envelope.")
+    code: str = Field(..., min_length=4, description="Digits from the verification email (spaces ok).")
 
 
 @app.get("/api/health")
@@ -179,7 +188,7 @@ def post_brief(body: BriefRequest) -> dict[str, Any]:
     brief = build_agent_brief(
         persona,
         portal_entry_url=body.portal_url,
-        user_answers=body.user_answers or {},
+        user_answers={},
     )
     brief_id = f"brf_{uuid.uuid4().hex[:12]}"
     goal = body.portal_url or (str(brief.goal_entry_url) if brief.goal_entry_url else "")
@@ -240,6 +249,44 @@ def post_run(body: RunRequest) -> dict[str, Any]:
             run_id=run_id,
             session_timeout_seconds=settings.kernel_browser_timeout_seconds,
         ),
+    }
+
+
+@app.post("/api/session/mfa")
+def post_session_mfa(body: SessionMfaRequest) -> dict[str, Any]:
+    """Fill BenefitsCal ``#securityQ`` and click ``#nextBtn`` for a held Kernel browser (local demo)."""
+
+    sid = body.session_id.strip()
+    if not sid:
+        raise HTTPException(status_code=400, detail="session_id required")
+
+    held = peek_held(sid)
+    if held is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No MFA-pending browser for that session_id (wrong id, already submitted, or timed out).",
+        )
+
+    out = run_playwright_mfa_submit(
+        playwright_execute=held.kernel.browsers.playwright.execute,
+        browser_id=held.browser_id,
+        code=body.code,
+    )
+    if not out.get("ok"):
+        raise HTTPException(
+            status_code=400,
+            detail=str(out.get("err") or out.get("step") or "mfa_submit_failed"),
+        )
+
+    pop_held(sid)
+    try:
+        held.kernel.browsers.delete_by_id(held.browser_id)
+    except Exception:  # noqa: BLE001
+        pass
+    return {
+        "ok": True,
+        "step": out.get("step"),
+        "detail": "Verification code submitted; the portal should continue (e.g. dashboard).",
     }
 
 

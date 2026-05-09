@@ -27,6 +27,34 @@ function mergeTrace(prev: RunResult, evt: TraceEvent): RunResult {
   };
 }
 
+export async function postSessionMfa(sessionId: string, code: string): Promise<{
+  ok: boolean;
+  detail?: string;
+  step?: string;
+}> {
+  const r = await fetch("/api/session/mfa", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId, code }),
+  });
+  const text = await r.text().catch(() => r.statusText);
+  if (!r.ok) {
+    let detail = text;
+    try {
+      const j = JSON.parse(text) as { detail?: unknown };
+      if (typeof j.detail === "string") detail = j.detail;
+      else if (Array.isArray(j.detail) && j.detail.length > 0) {
+        const first = j.detail[0] as { msg?: string };
+        if (typeof first?.msg === "string") detail = first.msg;
+      }
+    } catch {
+      /* keep raw */
+    }
+    throw new Error(detail || `mfa failed (${r.status})`);
+  }
+  return JSON.parse(text) as { ok: boolean; detail?: string; step?: string };
+}
+
 export async function fetchRunEnvelope(body: {
   fixture: string;
   portal_url?: string | null;

@@ -32,6 +32,7 @@ def render_cua_user_text(
     portal_login_username: str | None = None,
     portal_login_password: str | None = None,
     login_prefilled_by_playwright: bool = False,
+    playwright_portal_validation: list[str] | None = None,
 ) -> str:
     """First-turn user block for the Responses API (goal + guardrails + hints)."""
 
@@ -57,17 +58,16 @@ def render_cua_user_text(
                 "Lift field ids are dynamic—use model= or button id, not raw id=."
             ),
             (
-                "- Expect a login UI with Username and Password fields (labels may vary: "
-                "User ID, email, Password). "
-                "If instead you unmistakably see a signed-in session (dashboard, application "
-                "lists), skip entering credentials."
+                "- BenefitsCal labels the fields **Email** and **Password** (same inputs as "
+                "``model=\"userID\"`` / ``model=\"password\"``). Other portals may say User ID; "
+                "still map operator username to the email/username box only."
             ),
             (
-                "- When credential values are listed below: focus the username field—type "
-                "the username there; focus the password field—type the password there. "
-                "Do not paste the password into the username box or confuse the fields. "
-                "Submit with the site's Sign in / Log in button once both fields match these "
-                "instructions."
+                "- When credential values are listed below: focus the Email field—type the "
+                "username/email there; focus the Password field—type the password there. "
+                "Do not paste the password into the email box or confuse the fields. "
+                "Submit once with the **Log In** inside the login card (``button#login``)—not "
+                "the header nav duplicate, which may not submit this form."
             ),
             (
                 "- If multi-factor kicks in—SMS, email OTP, Authenticator backup, CAPTCHA—or "
@@ -86,9 +86,10 @@ def render_cua_user_text(
                 "dismissing a blocker."
             ),
             (
-                "- Input fields look bordered (under labels like Username, Password). "
-                "Place clicks on the midpoint INSIDE those editable rectangles—never on stray "
-                "blank page areas, unrelated links, logos, footers."
+                "- Input fields sit under labels Email and Password inside ``.ux-login-card``. "
+                "Place clicks on the midpoint INSIDE those rectangles. If ``.ux-error-msg`` "
+                "appears under a field, fix that field first (e.g. valid email format) before "
+                "re-submitting."
             ),
             (
                 "- When the tool allows it: prefer point_and_type—a single anchored coordinate "
@@ -96,8 +97,8 @@ def render_cua_user_text(
                 "reduce misplaced clicks versus click-then-drifting-type splits."
             ),
             (
-                "- If only click+type chains exist: first click cleanly inside Username’s box "
-                "then type; then click inside Password’s box then type; then one click on Sign in. "
+                "- If only click+type chains exist: click inside the Email field then type; then "
+                "the Password field then type; then one click on ``button#login`` (Log In). "
                 "Do not scatter extra clicks between those steps."
             ),
             (
@@ -111,17 +112,45 @@ def render_cua_user_text(
     if login_prefilled_by_playwright:
         lines += [
             "",
-            "Automation note — Playwright already attempted to fill BOTH email (userID) and "
-            "password, then click Log In, via DOM locators. Treat the current viewport as "
-            "post-submit unless fields "
-            "are still empty or an error banner is visible. If login succeeded or MFA is shown, "
-            "do not re-type credentials unless the form clearly reset. If seed failed, use "
-            "computer_use to complete login with the credentials below.",
+            "Automation note — Playwright already attempted hover, click, and keystroke entry "
+            "into email (userID) and password, then Log In, via DOM locators. Treat the current "
+            "viewport as post-submit unless fields are still empty or an error banner is visible. "
+            "If login succeeded or MFA is shown, do not re-type credentials unless the form "
+            "clearly reset. If seed failed, use computer_use to complete login with the "
+            "credentials below.",
             "",
         ]
 
+    if playwright_portal_validation:
+        lines += [
+            "",
+            (
+                "Portal validation (scraped after the automated login attempt on the sign-in "
+                "screen)—treat this copy as the guide for what the site still needs: which field "
+                "is missing, invalid, or must be corrected. Use computer_use to satisfy exactly "
+                "what the message calls for, then the operator credentials from below when "
+                "appropriate."
+            ),
+        ]
+        for msg in playwright_portal_validation:
+            lines.append(f"- {msg}")
+        lines.append("")
+
     lines += [
         brief.goal_description.strip(),
+        "",
+        "Workflow (execute in this order):",
+        "1. Land on the portal entry URL; complete sign-in when credentials are provided below.",
+        (
+            "2. If the portal requests MFA / verification (SMS, email OTP, authenticator, CAPTCHA): "
+            "stop via terminate and ask the operator for the current code — never guess or reuse "
+            "old codes."
+        ),
+        (
+            "3. After authentication, work intake / eligibility screens using mapped fields; "
+            "respect unknown_field_policy when data is missing."
+        ),
+        "4. Stop at preview or review — never final submit, e-sign, or send the application.",
         "",
         "Hard constraints you must follow:",
     ]
@@ -137,18 +166,19 @@ def render_cua_user_text(
             f"- Email / user id (type here): {u}",
             f"- Password (type here): {p}",
             (
-                "You must enter BOTH values before Log In: first the Email / user id field "
-                "(``model=\"userID\"``), then the Password field (``model=\"password\"``)—never "
-                "submit with only one field filled. Order: email → password → Log In button."
+                "Strict sequence: (1) Put the username/email value into the Email input only—"
+                "``input[model=\"userID\"]``. (2) Put the password into the Password input only—"
+                "``input[model=\"password\"]``. (3) Click ``button#login`` (Log In in the card)—"
+                "only after both fields hold the exact strings above. Never swap fields, never "
+                "submit half-filled, never use the header Log In if it is not the card button."
             ),
             (
-                "Typing order for computer_use: click Email, type full username/email, click "
-                "Password, type full password, then one click on Log In. Use point_and_type per "
-                "field when possible."
+                "For computer_use: click Email field → enter full email/username; click Password "
+                "→ enter full password; click ``button#login`` once. Prefer point_and_type per "
+                "field if available."
             ),
             (
-                "Starting at the login form: both fields must contain the exact strings above "
-                "before submit. Continue after auth succeeds—or stop at MFA per the rules above."
+                "After submit, continue if authenticated—or stop at MFA per the rules above."
             ),
             (
                 "Use them only on the official BenefitsCal / county flow for this session; "
@@ -206,8 +236,8 @@ def build_agent_brief(
     constraints = [
         (
             "Login screen first: the entry URL should land on sign-in. Unless the viewport "
-            "already shows a signed-in session, complete username and password fields (values "
-            "from operator instructions when provided) before any application or intake steps."
+            "already shows a signed-in session, complete Email and Password (operator values) "
+            "before any application or intake steps."
         ),
         (
             "Pointer economy on login: few clicks—center inside each bordered input rectangle; "
@@ -255,7 +285,7 @@ def build_agent_brief(
         f"Assist {persona.display_name}'s eligibility workflow for programs: {programs}. "
         f"Household: {hh} member(s); state {persona.state}. "
         "Treat the BenefitsCal login screen as the starting point unless already authenticated: "
-        "enter credentials in the Username and Password fields when supplied, resolve MFA "
+        "enter credentials in the Email and Password fields when supplied, resolve MFA "
         "by asking the operator for verification codes—then move through SNAP-style screening, "
         "using intake values where appropriate. Stop at summary/review; filing is human-only."
     )
