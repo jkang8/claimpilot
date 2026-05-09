@@ -3,13 +3,73 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchRunEnvelope, postSessionMfa, streamRunEnvelope } from "./api/dashboard";
 import IntakePanel from "./components/IntakePanel";
 import RunPanel from "./components/RunPanel";
-import { mockBrief, mockChat, skeletonRunResult } from "./mockData";
-import type { AgentBrief, ChatMessage, RunResult } from "./types";
+import { mockBriefs, mockChat, skeletonRunResult } from "./mockData";
+import type { AgentBrief, ChatMessage, RunResult, StoppedReason } from "./types";
 import { deriveWorkflowPhase } from "./workflowModel";
 
 type Theme = "light" | "dark";
 
 const DEFAULT_FIXTURE = "oakland_snap";
+
+const SILENT_REASONS: StoppedReason[] = [
+  "dry_run_preview",
+  "simulated_browser",
+  "streaming_live",
+  "user_canceled",
+];
+
+function buildRunStopMessage(run: RunResult): string | null {
+  const { stopped_because, stopped_detail, questions_for_user, step_count } = run;
+  if (SILENT_REASONS.includes(stopped_because)) return null;
+
+  const withQuestions = (intro: string[]) => {
+    if (questions_for_user.length === 0) return intro.join("\n");
+    return [
+      ...intro,
+      "",
+      "Before you continue, please check:",
+      ...questions_for_user.map((q) => `• ${q}`),
+    ].join("\n");
+  };
+
+  switch (stopped_because) {
+    case "review_screen_reached":
+      return withQuestions([
+        "I've reached the review screen and stopped — the hard constraint blocks final submit.",
+        "",
+        stopped_detail,
+      ]);
+    case "needs_user_input":
+      return [
+        "I've paused and need your input before I can continue:",
+        "",
+        ...questions_for_user.map((q) => `• ${q}`),
+        "",
+        "Reply below and I'll pick up from here.",
+      ].join("\n");
+    case "budget_exhausted":
+      return withQuestions(
+        [
+          `I hit the step limit (${step_count} steps) before finishing — some fields may still be empty.`,
+          stopped_detail ? `\n${stopped_detail}` : "",
+        ].filter(Boolean),
+      );
+    case "constraint_block":
+      return withQuestions(
+        [
+          "I stopped because a hard constraint was triggered.",
+          stopped_detail ? `\n${stopped_detail}` : "",
+        ].filter(Boolean),
+      );
+    case "error":
+      return [
+        "Something went wrong during the run.",
+        stopped_detail || "Please try again or check the trace log.",
+      ].join("\n\n");
+    default:
+      return null;
+  }
+}
 
 function readInitialTheme(): Theme {
   if (typeof document !== "undefined" && document.documentElement.classList.contains("dark")) {
@@ -21,8 +81,9 @@ function readInitialTheme(): Theme {
 export default function App() {
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
 
-  const [brief, setBrief] = useState<AgentBrief>(mockBrief);
+  const [briefs, setBriefs] = useState<AgentBrief[]>(mockBriefs);
   const [run, setRun] = useState<RunResult>(skeletonRunResult);
+  const [browserRevealed, setBrowserRevealed] = useState(false);
   const [fixture] = useState(DEFAULT_FIXTURE);
   const [portalUrl] = useState<string | null>(null);
 
@@ -34,6 +95,7 @@ export default function App() {
 
   const fetchGenRef = useRef(0);
   const abortRunRef = useRef<AbortController | null>(null);
+  const surfacedRunRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => abortRunRef.current?.abort();
@@ -61,16 +123,16 @@ export default function App() {
           max_steps: 10,
         });
         if (cancelled || myGen !== fetchGenRef.current) return;
-        setBrief(env.brief);
+        // Don't update briefs during bootstrap dry-run — keep mockBriefs for the tab UI
         setRun(env.run);
-        setChat(mockChat);
+        setChat([...mockChat]);
         setLoadError(null);
       } catch (e) {
         if (!cancelled && myGen === fetchGenRef.current) {
           setLoadError(e instanceof Error ? e.message : "Could not reach ClaimPilot API");
-          setBrief(mockBrief);
+          setBriefs(mockBriefs);
           setRun(skeletonRunResult);
-          setChat(mockChat);
+          setChat([...mockChat]);
         }
       } finally {
         if (!cancelled) setBootstrapLoading(false);
@@ -81,61 +143,67 @@ export default function App() {
     };
   }, [fixture, portalUrl]);
 
+  /** Push a bot message into chat for any actionable run stop. */
+  useEffect(() => {
+    if (surfacedRunRef.current === run.run_id) return;
+    const body = buildRunStopMessage(run);
+    if (!body) return;
+    surfacedRunRef.current = run.run_id;
+    setChat((prev) => [
+      ...prev,
+      {
+        id: `agent_stop_${run.run_id}`,
+        role: "assistant" as const,
+        content: body,
+        ts: new Date().toISOString(),
+      },
+    ]);
+  }, [run]);
+
   const fireRun = useCallback(
-    async (
-      overrides: { user_answers?: Record<string, string> } = {},
-    ) => {
+    async (overrides: { user_answers?: Record<string, string> } = {}) => {
       const myGen = ++fetchGenRef.current;
       abortRunRef.current?.abort();
       const ac = new AbortController();
       abortRunRef.current = ac;
       setRunLoading(true);
 
-      const isDry = false;
-
       try {
-        const entryUrlLive = isDry
-          ? null
-          : (() => {
-              const u = portalUrl?.trim();
-              if (u && /^https?:\/\//i.test(u)) return u;
-              return null;
-            })();
+        const entryUrlLive = (() => {
+          const u = portalUrl?.trim();
+          if (u && /^https?:\/\//i.test(u)) return u;
+          return null;
+        })();
 
         const body = {
           fixture,
           portal_url: portalUrl,
-          dry_run: isDry,
+          dry_run: false,
           max_steps: 10,
           entry_url: entryUrlLive,
           user_answers: overrides.user_answers,
         };
 
-        let env;
-        if (isDry) {
-          env = await fetchRunEnvelope(body);
-        } else {
-          env = await streamRunEnvelope(body, {
-            signal: ac.signal,
-            onStart: (snap) => {
-              if (myGen !== fetchGenRef.current) return;
-              setBrief(snap.brief);
-              setRun(snap.run);
-              setLoadError(null);
-            },
-            onSession: (snap) => {
-              if (myGen !== fetchGenRef.current) return;
-              setRun(snap.run);
-            },
-            onTrace: (snap) => {
-              if (myGen !== fetchGenRef.current) return;
-              setRun(snap.run);
-            },
-          });
-        }
+        const env = await streamRunEnvelope(body, {
+          signal: ac.signal,
+          onStart: (snap) => {
+            if (myGen !== fetchGenRef.current) return;
+            setBriefs([snap.brief]);
+            setRun(snap.run);
+            setLoadError(null);
+          },
+          onSession: (snap) => {
+            if (myGen !== fetchGenRef.current) return;
+            setRun(snap.run);
+          },
+          onTrace: (snap) => {
+            if (myGen !== fetchGenRef.current) return;
+            setRun(snap.run);
+          },
+        });
 
         if (myGen !== fetchGenRef.current) return;
-        setBrief(env.brief);
+        setBriefs([env.brief]);
         setRun(env.run);
         setLoadError(null);
       } catch (e) {
@@ -152,17 +220,19 @@ export default function App() {
 
   const handleRun = useCallback(() => fireRun(), [fireRun]);
 
+  const handleConfirm = useCallback(() => setBrowserRevealed(true), []);
+
   const handleChatSend = useCallback(
     async (text: string) => {
       const trimmed = text.trim();
       if (!trimmed) return;
 
-      const ts = new Date().toISOString();
+      setBrowserRevealed(true);
       const userMsg: ChatMessage = {
         id: `chat_u_${Date.now().toString(36)}`,
         role: "user",
         content: trimmed,
-        ts,
+        ts: new Date().toISOString(),
       };
       setChat((c) => [...c, userMsg]);
 
@@ -171,6 +241,7 @@ export default function App() {
         runLoading,
         bootstrapLoading,
       });
+
       if (phase !== "two_factor_required") {
         void fireRun({ user_answers: { user_reply: trimmed } });
         return;
@@ -221,7 +292,7 @@ export default function App() {
             role: "assistant",
             content:
               res.detail ||
-              "Code submitted in the browser. The portal should continue (for example to your dashboard). The Kernel session was closed after submit.",
+              "Code submitted in the browser. The portal should continue. The Kernel session was closed after submit.",
             ts: new Date().toISOString(),
           },
         ]);
@@ -254,13 +325,14 @@ export default function App() {
       <main className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-[minmax(240px,340px)_1fr]">
         <IntakePanel
           chat={chat}
-          brief={brief}
+          briefs={briefs}
           run={run}
           dryRun={false}
           runLoading={runLoading}
           bootstrapLoading={bootstrapLoading}
           onChatSend={handleChatSend}
           chatSending={chatSending}
+          onConfirm={handleConfirm}
         />
         <RunPanel
           result={run}
@@ -269,6 +341,7 @@ export default function App() {
           bootstrapLoading={bootstrapLoading}
           loadError={loadError}
           onRun={handleRun}
+          browserRevealed={browserRevealed}
         />
       </main>
     </div>
@@ -284,17 +357,16 @@ interface HeaderProps {
 
 function Header({ session, theme, onToggleTheme, apiStale }: HeaderProps) {
   return (
-    <header className="flex items-center justify-between border-b border-[var(--glass-1-border)] px-4 py-2.5 glass-1" style={{ borderRadius: 0 }}>
+    <header
+      className="flex items-center justify-between border-b border-[var(--glass-1-border)] px-4 py-2.5 glass-1"
+      style={{ borderRadius: 0 }}
+    >
       <div className="flex items-center gap-2.5">
         <div className="cp-gradient flex h-6 w-6 items-center justify-center rounded-md shadow-sm">
-          <span className="text-xs font-semibold text-white">
-            C
-          </span>
+          <span className="text-xs font-semibold text-white">C</span>
         </div>
         <div className="leading-tight">
-          <div className="text-[13px] font-semibold tracking-tight">
-            ClaimPilot
-          </div>
+          <div className="text-[13px] font-semibold tracking-tight">ClaimPilot</div>
           <div className="text-[10px] text-slate-500 dark:text-slate-400">
             AI-assisted navigation of government benefit portals · for demo
           </div>
@@ -317,13 +389,7 @@ function Header({ session, theme, onToggleTheme, apiStale }: HeaderProps) {
   );
 }
 
-function ThemeToggle({
-  theme,
-  onToggle,
-}: {
-  theme: Theme;
-  onToggle: () => void;
-}) {
+function ThemeToggle({ theme, onToggle }: { theme: Theme; onToggle: () => void }) {
   return (
     <button
       type="button"

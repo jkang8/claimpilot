@@ -29,6 +29,36 @@ export const mockChat: ChatMessage[] = [
   },
 ];
 
+export const mockBriefMediCal: AgentBrief = {
+  brief_id: "brf_01HXY2MEDI",
+  goal_url: "https://benefitscal.com/apply",
+  program: {
+    program_id: "medi-cal",
+    display_name: "Medi-Cal",
+    agency: "CA Dept. of Health Care Services",
+    likely_eligible: true,
+    confidence: 0.76,
+    rationale:
+      "Household income ~$1,800/mo is at or below 138% FPL for a family of 4 in CA — automatic Medicaid expansion eligibility.",
+  },
+  hard_constraints: [
+    "Stop at the review/confirmation screen — do not click final submit.",
+    "Pause if asked to select a managed care plan — require user choice.",
+  ],
+  field_mapping: {
+    "household.state": "CA",
+    "household.size": 4,
+    "household.monthly_income_usd": 1800,
+    "coverage.type": "Medi-Cal",
+    "applicant.ssn": "[REDACTED]",
+    "applicant.dob": "[REDACTED]",
+  },
+  escalation_rules: [
+    "If portal asks about immigration status → pause and ask user.",
+    "If prior coverage history is required → ask user.",
+  ],
+};
+
 export const mockBrief: AgentBrief = {
   brief_id: "brf_01HXY2AC8K",
   goal_url: "https://www.getcalfresh.org/apply",
@@ -62,6 +92,8 @@ export const mockBrief: AgentBrief = {
     "If portal returns a hard error → stop and surface.",
   ],
 };
+
+export const mockBriefs: AgentBrief[] = [mockBrief, mockBriefMediCal];
 
 export const mockSession: KernelSession = {
   session_id: "kbs_01HXY2B4QF",

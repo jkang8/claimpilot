@@ -27,31 +27,14 @@ export default function LiveView({ session }: { session: KernelSession }) {
 
       <div className="relative aspect-video max-h-[28vh] bg-gradient-to-br from-slate-100 via-white to-slate-100 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900">
         {embeddedLive(session.live_view_url) ? (
-          <div className="relative h-full min-h-[160px] w-full">
-            <iframe
-              title="Hosted browser stream"
-              src={session.live_view_url}
-              className="relative z-[1] h-full min-h-[160px] w-full border-0"
-              referrerPolicy="no-referrer-when-downgrade"
-              sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox allow-modals allow-presentation"
-              allow="autoplay; clipboard-read; clipboard-write; fullscreen; display-capture"
-            />
-            <div className="absolute bottom-2 right-2 z-[2] rounded-md bg-white/95 px-2 py-1 text-[10px] shadow dark:bg-slate-900/95">
-              <a
-                href={session.live_view_url}
-                target="_blank"
-                rel="noreferrer"
-                className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-              >
-                Open stream in tab
-              </a>
-              <span className="mx-1.5 text-slate-400">·</span>
-              <span className="text-slate-600 dark:text-slate-400">
-                If blank, widen CSP (<code className="text-[9px]">frame-src</code> /{" "}
-                <code className="text-[9px]">connect-src</code>) or open tab
-              </span>
-            </div>
-          </div>
+          <iframe
+            title="Hosted browser stream"
+            src={session.live_view_url}
+            className="h-full min-h-[160px] w-full border-0"
+            referrerPolicy="no-referrer-when-downgrade"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox allow-modals allow-presentation"
+            allow="autoplay; clipboard-read; clipboard-write; fullscreen; display-capture"
+          />
         ) : (
           <>
             <div className="absolute inset-0 flex items-center justify-center px-6">
@@ -85,6 +68,23 @@ export default function LiveView({ session }: { session: KernelSession }) {
           </>
         )}
       </div>
+      {embeddedLive(session.live_view_url) && (
+        <div className="flex flex-wrap items-center gap-x-1.5 border-t border-[var(--glass-1-border)] px-2.5 py-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+          <a
+            href={session.live_view_url}
+            target="_blank"
+            rel="noreferrer"
+            className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+          >
+            Open stream in tab
+          </a>
+          <span className="text-slate-400">·</span>
+          <span>
+            If blank, widen CSP (<code className="text-[9px]">frame-src</code> /{" "}
+            <code className="text-[9px]">connect-src</code>) or open tab
+          </span>
+        </div>
+      )}
       </div>
     </div>
   );
