@@ -219,6 +219,8 @@ def run_browser_cua_loop(
     steps = 0
     step_log: list[str] = []
     touched: dict[str, str] = {}
+    last_session_id: str | None = None
+    last_session_eps: dict[str, str] | None = None
 
     emit("starting Lightcone browser + CUA loop")
 
@@ -229,6 +231,28 @@ def run_browser_cua_loop(
     try:
         with client.computer.create(kind="browser") as computer:
             computer.set_viewport(vw, vh, scale_factor=1.0)
+            last_session_id = computer.id
+            last_session_eps = dict(computer.retrieve().endpoints or {})
+
+            def finish(
+                *,
+                step_count: int,
+                stopped_because: str,
+                fields_touched: dict[str, str],
+                questions_for_user: list[str],
+                raw_log_path: str | None = None,
+            ) -> RunResult:
+                eps = dict(last_session_eps) if last_session_eps else {}
+                return RunResult(
+                    step_count=step_count,
+                    stopped_because=stopped_because,
+                    fields_touched=fields_touched,
+                    questions_for_user=questions_for_user,
+                    raw_log_path=raw_log_path,
+                    session_id=last_session_id,
+                    session_endpoints=eps or None,
+                    step_events=list(step_log),
+                )
 
             entry_url: str | None = None
             if entry_url_override:
@@ -239,7 +263,7 @@ def run_browser_cua_loop(
             if entry_url:
                 bad, matched = url_matches_blocked_fragments(entry_url, blocked)
                 if bad:
-                    return RunResult(
+                    return finish(
                         step_count=0,
                         stopped_because=f"blocked_entry_url_frag:{matched}",
                         fields_touched={},
@@ -273,7 +297,7 @@ def run_browser_cua_loop(
 
                 if computer_call is None:
                     emit("no computer_call output — exiting loop cleanly")
-                    return RunResult(
+                    return finish(
                         step_count=steps,
                         stopped_because="no_computer_call",
                         fields_touched=touched.copy(),
@@ -298,15 +322,16 @@ def run_browser_cua_loop(
                     nav_url = str(getattr(action, "url", ""))
                     bad, matched = url_matches_blocked_fragments(nav_url, blocked)
                     if bad:
-                        return RunResult(
+                        return finish(
                             step_count=steps,
                             stopped_because=f"submit_gate_blocked_url:{matched}",
                             fields_touched=touched.copy(),
                             questions_for_user=[
                                 (
-                                "Navigation blocked: URL looked like submit/sign stage. Preview: "
-                                + nav_url[:200]
-                            ),
+                                    "Navigation blocked: URL looked like submit/sign stage. "
+                                    "Preview: "
+                                    + nav_url[:200]
+                                ),
                             ],
                         )
 
@@ -315,7 +340,7 @@ def run_browser_cua_loop(
                 try:
                     stop = execute_computer_action(computer, action)
                 except NotImplementedError as e:
-                    return RunResult(
+                    return finish(
                         step_count=steps,
                         stopped_because="unsupported_action",
                         fields_touched=touched.copy(),
@@ -323,7 +348,7 @@ def run_browser_cua_loop(
                     )
                 except Exception as e:  # noqa: BLE001
                     msg = str(e)[:700]
-                    return RunResult(
+                    return finish(
                         step_count=steps,
                         stopped_because="action_execution_error",
                         fields_touched=touched.copy(),
@@ -341,7 +366,7 @@ def run_browser_cua_loop(
                     touched[f"type_step_{steps}"] = clipped
 
                 if stop:
-                    return RunResult(
+                    return finish(
                         step_count=steps,
                         stopped_because=stop,
                         fields_touched=touched.copy(),
@@ -369,7 +394,7 @@ def run_browser_cua_loop(
                     tools=tools,
                 )
 
-            return RunResult(
+            return finish(
                 step_count=steps,
                 stopped_because="max_steps",
                 fields_touched=touched.copy(),
@@ -386,4 +411,7 @@ def run_browser_cua_loop(
             stopped_because=f"fatal:{type(e).__name__}",
             fields_touched=touched.copy(),
             questions_for_user=[msg],
+            session_id=last_session_id,
+            session_endpoints=dict(last_session_eps) if last_session_eps else None,
+            step_events=list(step_log),
         )

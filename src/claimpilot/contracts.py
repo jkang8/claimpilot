@@ -93,3 +93,15 @@ class RunResult(BaseModel):
         default=None,
         description="Optional filesystem path to verbose step logs",
     )
+    session_id: str | None = Field(
+        default=None,
+        description="Lightcone computer session id when a browser session was opened.",
+    )
+    session_endpoints: dict[str, str] | None = Field(
+        default=None,
+        description="Provider session endpoints (e.g. live view URL) from computers.retrieve().",
+    )
+    step_events: list[str] = Field(
+        default_factory=list,
+        description="Per-step action log, e.g. '3:click' for UI trace synthesis.",
+    )

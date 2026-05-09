@@ -1,9 +1,13 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { fetchRunEnvelope } from "./api/dashboard";
 import IntakePanel from "./components/IntakePanel";
 import RunPanel from "./components/RunPanel";
 import { mockBrief, mockChat, mockResult } from "./mockData";
+import type { AgentBrief, RunResult } from "./types";
 
 type Theme = "light" | "dark";
+
+const DEFAULT_FIXTURE = "oakland_snap";
 
 function readInitialTheme(): Theme {
   if (typeof document !== "undefined" && document.documentElement.classList.contains("dark")) {
@@ -15,6 +19,16 @@ function readInitialTheme(): Theme {
 export default function App() {
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
 
+  const [brief, setBrief] = useState<AgentBrief>(mockBrief);
+  const [run, setRun] = useState<RunResult>(mockResult);
+  const [fixture] = useState(DEFAULT_FIXTURE);
+  const [portalUrl] = useState<string | null>(null);
+  const [dryRun, setDryRun] = useState(true);
+
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [bootstrapLoading, setBootstrapLoading] = useState(true);
+  const [runLoading, setRunLoading] = useState(false);
+
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
     try {
@@ -24,16 +38,80 @@ export default function App() {
     }
   }, [theme]);
 
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setBootstrapLoading(true);
+      try {
+        const env = await fetchRunEnvelope({
+          fixture,
+          portal_url: portalUrl,
+          dry_run: true,
+          max_steps: 20,
+        });
+        if (cancelled) return;
+        setBrief(env.brief);
+        setRun(env.run);
+        setLoadError(null);
+      } catch (e) {
+        if (!cancelled) {
+          setLoadError(e instanceof Error ? e.message : "Could not reach ClaimPilot API");
+          setBrief(mockBrief);
+          setRun(mockResult);
+        }
+      } finally {
+        if (!cancelled) setBootstrapLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fixture, portalUrl]);
+
+  const handleRun = useCallback(async () => {
+    if (!dryRun) {
+      const ok = globalThis.confirm(
+        "Start a real Lightcone browser run? This uses your API quota and drives a remote browser.",
+      );
+      if (!ok) return;
+    }
+    setRunLoading(true);
+    try {
+      const env = await fetchRunEnvelope({
+        fixture,
+        portal_url: portalUrl,
+        dry_run: dryRun,
+        max_steps: 20,
+      });
+      setBrief(env.brief);
+      setRun(env.run);
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : "Run request failed");
+    } finally {
+      setRunLoading(false);
+    }
+  }, [dryRun, fixture, portalUrl]);
+
   return (
     <div className="flex h-full flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <Header
-        session={mockResult.session.session_id}
+        session={run.session.session_id}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        apiStale={bootstrapLoading}
       />
       <main className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-[minmax(240px,340px)_1fr]">
-        <IntakePanel chat={mockChat} brief={mockBrief} />
-        <RunPanel result={mockResult} />
+        <IntakePanel chat={mockChat} brief={brief} />
+        <RunPanel
+          result={run}
+          fixture={fixture}
+          dryRun={dryRun}
+          runLoading={runLoading || bootstrapLoading}
+          loadError={loadError}
+          onDryRunChange={setDryRun}
+          onRun={handleRun}
+        />
       </main>
     </div>
   );
@@ -43,9 +121,10 @@ interface HeaderProps {
   session: string;
   theme: Theme;
   onToggleTheme: () => void;
+  apiStale: boolean;
 }
 
-function Header({ session, theme, onToggleTheme }: HeaderProps) {
+function Header({ session, theme, onToggleTheme, apiStale }: HeaderProps) {
   return (
     <header className="flex items-center justify-between border-b border-slate-200 bg-white/80 px-4 py-2.5 backdrop-blur dark:border-slate-800 dark:bg-slate-900/60">
       <div className="flex items-center gap-2.5">
@@ -65,7 +144,7 @@ function Header({ session, theme, onToggleTheme }: HeaderProps) {
       </div>
       <div className="flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400">
         <span className="hidden rounded-md border border-slate-200 bg-white px-1.5 py-1 font-mono sm:inline-block dark:border-slate-700 dark:bg-slate-800/60">
-          kernel · {session}
+          {apiStale ? "api · …" : `session · ${session}`}
         </span>
         <span className="hidden items-center gap-1.5 sm:flex">
           <span className="relative flex h-1.5 w-1.5">

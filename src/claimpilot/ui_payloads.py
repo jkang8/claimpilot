@@ -1,0 +1,246 @@
+"""Maps core Pydantic contracts to the React app's JSON shapes (src/types.ts)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from claimpilot.contracts import AgentBrief, PersonaFixture, RunResult
+
+UiStoppedReason = Literal[
+    "review_screen_reached",
+    "constraint_block",
+    "budget_exhausted",
+    "needs_user_input",
+    "user_canceled",
+    "error",
+]
+
+
+def normalize_stopped(rr: RunResult) -> UiStoppedReason:
+    s = rr.stopped_because
+    if s.startswith(("submit_gate_blocked", "blocked_entry_url_frag")):
+        return "constraint_block"
+    if s == "max_steps":
+        return "budget_exhausted"
+    if s.startswith("fatal:") or s in ("unsupported_action", "action_execution_error"):
+        return "error"
+    if s in ("model_terminate", "model_answer", "model_done"):
+        return "review_screen_reached"
+    if s == "no_computer_call":
+        return "needs_user_input"
+    return "needs_user_input"
+
+
+def stopped_detail(rr: RunResult) -> str:
+    if rr.questions_for_user:
+        return " ".join(rr.questions_for_user[:2])[:800]
+    return rr.stopped_because
+
+
+def _pick_from_endpoints(ep: dict[str, str], *keys: str) -> str:
+    for k in keys:
+        v = ep.get(k)
+        if v:
+            return v
+    for k, v in ep.items():
+        if not isinstance(v, str) or not v:
+            continue
+        lk = k.lower()
+        if "live" in lk or lk.endswith("_stream"):
+            return v
+    return ""
+
+
+def kernel_session_payload(
+    *,
+    session_id: str,
+    endpoints: dict[str, str] | None,
+    stealth: bool = False,
+    timeout_seconds: int = 3600,
+) -> dict[str, Any]:
+    ep = dict(endpoints or {})
+    live = _pick_from_endpoints(
+        ep,
+        "live_view_url",
+        "live_view",
+        "live",
+        "stream_url",
+        "browser_live_view_url",
+        "browser_stream_url",
+    )
+    cdp = (
+        ep.get("cdp_ws_url")
+        or ep.get("cdp_url")
+        or ep.get("cdp")
+        or ep.get("websocket_url")
+        or ""
+    )
+    if not cdp:
+        cdp = f"wss://lightcone.local/computer/{session_id}"
+    replay = ep.get("replay_url") or ep.get("recording_url") or ""
+
+    started = datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+    return {
+        "session_id": session_id,
+        "cdp_ws_url": cdp,
+        "live_view_url": live,
+        "replay_url": replay if replay else f"about:blank#replay-{session_id}",
+        "stealth": stealth,
+        "timeout_seconds": timeout_seconds,
+        "started_at": started,
+    }
+
+
+def persona_program_stub(persona: PersonaFixture) -> dict[str, Any]:
+    prog = (persona.programs_of_interest[0] if persona.programs_of_interest else "benefits").lower()
+    hub: dict[str, tuple[str, str]] = {
+        "snap": ("SNAP / CalFresh pathway", "State agency (demo labeling)"),
+        "calfresh": ("CalFresh (SNAP)", "California Dept. of Social Services"),
+        "medicaid": ("Medicaid", "State Medicaid authority"),
+        "medicare": ("Medicare counseling", "CMS / broker (demo labeling)"),
+    }
+    disp, agency = hub.get(prog, (prog.title() + " (benefits)", "Agency varies by jurisdiction"))
+    members = len(persona.household_members)
+    cash = persona.estimated_monthly_income_usd
+    rationale = (
+        f"Fixture {persona.id}: {members} household member(s) in {persona.state}. "
+        "Eligibility is illustrative only for this demo."
+    )
+    if cash is not None:
+        rationale += f" Declared monthly income ~${int(cash):,}."
+    return {
+        "program_id": prog.replace(" ", "_"),
+        "display_name": disp,
+        "agency": agency,
+        "likely_eligible": True,
+        "confidence": 0.75,
+        "rationale": rationale,
+    }
+
+
+def agent_brief_ui(
+    *,
+    brief: AgentBrief,
+    persona: PersonaFixture,
+    brief_id: str,
+    goal_url: str,
+) -> dict[str, Any]:
+    fm: dict[str, Any] = {}
+    for k, v in brief.field_mapping.items():
+        try:
+            fm[k] = int(v, 10)
+        except ValueError:
+            try:
+                f = float(v)
+                fm[k] = int(f) if f == int(f) else f
+            except ValueError:
+                fm[k] = v
+
+    escalation = [
+        f"unknown_field_policy={brief.unknown_field_policy!r} — pause instead of inventing data.",
+    ]
+    for frag in brief.blocked_url_fragments:
+        escalation.append(f"Blocked URL fragment guard: {frag!r}")
+
+    return {
+        "brief_id": brief_id,
+        "goal_url": goal_url,
+        "program": persona_program_stub(persona),
+        "hard_constraints": list(brief.hard_constraints),
+        "field_mapping": fm,
+        "escalation_rules": escalation,
+    }
+
+
+def trace_from_step_events(
+    step_events: list[str],
+    *,
+    base: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Synthesize minimal action-only trace rows for the UI from CUA step logs."""
+
+    base = base or datetime.now(UTC)
+    out: list[dict[str, Any]] = []
+    for i, ev in enumerate(step_events):
+        step_id = 0
+        action = "unknown"
+        if ":" in ev:
+            head, _, tail = ev.partition(":")
+            try:
+                step_id = int(head)
+            except ValueError:
+                step_id = i + 1
+            action = tail or "unknown"
+        else:
+            step_id = i + 1
+            action = ev
+        ts = base.timestamp() + i * 0.25
+        dt = datetime.fromtimestamp(ts, tz=UTC).replace(microsecond=0)
+        iso = dt.isoformat().replace("+00:00", "Z")
+        out.append(
+            {
+                "event_id": f"evt_{uuid.uuid4().hex[:10]}",
+                "step_id": step_id,
+                "ts": iso,
+                "kind": "action",
+                "goal": f"Computer-use action ({action})",
+                "action": action,
+                "target_ref": "model-proposed action (coordinates / internal)",
+                "duration_ms": 0,
+                "triggers_fired": [],
+            }
+        )
+    return out
+
+
+def run_result_ui(
+    *,
+    rr: RunResult,
+    brief_id: str,
+    run_id: str,
+) -> dict[str, Any]:
+    sid = rr.session_id or f"dry_{uuid.uuid4().hex[:12]}"
+    ks = kernel_session_payload(session_id=sid, endpoints=rr.session_endpoints)
+    trace = trace_from_step_events(rr.step_events, base=datetime.now(UTC))
+
+    return {
+        "run_id": run_id,
+        "brief_id": brief_id,
+        "session": ks,
+        "step_count": rr.step_count,
+        "stopped_because": normalize_stopped(rr),
+        "stopped_detail": stopped_detail(rr),
+        "fields_touched": list(rr.fields_touched.keys()),
+        "questions_for_user": list(rr.questions_for_user),
+        "trace": trace,
+    }
+
+
+def dry_run_placeholder(
+    *,
+    brief_id: str,
+    run_id: str,
+) -> dict[str, Any]:
+    rr = RunResult(
+        step_count=0,
+        stopped_because="no_computer_call",
+        fields_touched={},
+        questions_for_user=[
+            (
+                "Dry run — no browser session started. "
+                "Use Run browser to execute CUA (uses API credits)."
+            ),
+        ],
+        session_id=None,
+        session_endpoints=None,
+        step_events=[],
+    )
+    # goal override for session display
+    ui = run_result_ui(rr=rr, brief_id=brief_id, run_id=run_id)
+    ui["session"]["session_id"] = "dry_run"
+    ui["session"]["live_view_url"] = ""
+    ui["session"]["cdp_ws_url"] = "wss://dry-run.local/disconnected"
+    return ui
