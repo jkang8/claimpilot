@@ -123,10 +123,13 @@ def render_cua_user_text(
             (
                 "- Apply flow — **What's your name?** (title often \"Name Information\", "
                 "First Name ``#text1`` and Last Name ``#text3`` required, 30 characters max each): "
-                "for this demo, ask the operator in chat for legal first and last name unless you "
-                "already have them from intake—do not invent names. Type into those fields, then "
-                "click the bottom bar **Next** (``common_continue``) only. Never click **Submit**, "
-                "**Send application**, **Sign and submit**, or any filing/final-transmit control."
+                "**When this screen appears**, immediately ask the operator in chat for their legal "
+                "**first name** and **last name** to type here—wait for their reply **before** "
+                "filling the portal (do not invent names; for this demo do not silently pull from "
+                "intake/display name—always get an explicit chat reply on this screen). Then enter "
+                "what they gave into ``#text1`` / ``#text3``, then footer **Next** "
+                "(``common_continue``) only. Never **Submit**, **Send application**, "
+                "**Sign and submit**, or filing controls."
             ),
             (
                 "- Inside the multi-step wizard: after filling fields, scroll so the **bottom** "
@@ -178,11 +181,11 @@ def render_cua_user_text(
         (
             "3. After authentication, clear informational gates (**BEGIN**, **Helpful Tips** → "
             "**Next**); language preferences may already be handled by automation—then work "
-            "application screens using mapped fields. On **What's your name?**, ask the operator "
-            "for first and last if needed, then type and footer **Next** only. While progressing, "
-            "never click agency **Submit** / **Send application** / e-sign-and-file—only wizard "
-            "**Next** until step 4. Respect unknown_field_policy when data is missing (terminate "
-            "and ask the operator)."
+            "application screens using mapped fields. **On What's your name?, ask in chat for "
+            "first and last name as soon as you see that screen, wait for the reply, then fill and "
+            "footer Next only.** While progressing, never click agency **Submit** / "
+            "**Send application** / e-sign-and-file—only wizard **Next** until step 4. Respect "
+            "unknown_field_policy when data is missing (terminate and ask the operator)."
         ),
         (
             "4. Stop at preview or review — never final submit, e-sign, transmit, or send the "
@@ -302,8 +305,9 @@ def build_agent_brief(
             "or program-specific identifiers."
         ),
         (
-            "Do not invent the applicant's legal name on BenefitsCal: if **What's your name?** "
-            "appears and you do not have first and last from intake, ask the operator before typing."
+            "BenefitsCal **What's your name?**: as soon as that screen is visible, ask the operator "
+            "in chat for legal first and last name and wait for their reply before typing into the "
+            "form—never invent names."
         ),
         (
             "Do not click **Submit**, **Send application**, **Sign and submit**, or any control "
@@ -334,9 +338,9 @@ def build_agent_brief(
         "enter credentials in the Email and Password fields when supplied, resolve MFA "
         "by asking the operator for verification codes—then advance past apply intro screens "
         "(**BEGIN** on overview, **Next** on Helpful Tips). "
-        "When you reach **What's your name?**, ask the operator for legal first and last name "
-        "if not already known from intake, enter them in First Name and Last Name, then footer "
-        "**Next** only—never **Submit** or **Send application**. "
+        "When you reach **What's your name?**, immediately ask the operator in chat for legal "
+        "first and last name, wait for their reply, then enter those into First Name and Last "
+        "Name and footer **Next** only—never **Submit** or **Send application**. "
         "Continue through SNAP-style questions using intake where appropriate; pause with terminate "
         "for any other required field not in intake. Stop at summary/review; filing is human-only."
     )
