@@ -12,6 +12,7 @@ export type RunWorkflowPhase =
   | "browser_starting"
   | "browser_automating"
   | "two_factor_required"
+  | "post_mfa_handoff"
   | "needs_operator_input"
   | "run_complete";
 
@@ -84,6 +85,9 @@ export function deriveWorkflowPhase(
 
   const stopped = run.stopped_because;
 
+  /** Same Kernel browser session after intake MFA submit — must not start a new run from chat. */
+  if (stopped === "post_mfa_continue") return "post_mfa_handoff";
+
   if (questionsSuggestMfa(run.questions_for_user) && run.questions_for_user.length > 0) {
     return "two_factor_required";
   }
@@ -105,6 +109,7 @@ function workflowCurrentRow(phase: RunWorkflowPhase): number {
     brief_ready: 1,
     browser_starting: 2,
     two_factor_required: 3,
+    post_mfa_handoff: 4,
     browser_automating: 4,
     needs_operator_input: 4,
     run_complete: 5,

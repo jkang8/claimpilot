@@ -6,6 +6,7 @@ const STOP_LABEL: Record<StoppedReason, string> = {
   constraint_block: "Stopped by hard constraint",
   budget_exhausted: "Stopped — budget exhausted",
   needs_user_input: "Paused — needs your input",
+  post_mfa_continue: "MFA complete — same browser session",
   user_canceled: "Canceled by user",
   error: "Stopped — error",
   dry_run_preview: "Dry run — browser not started",
@@ -18,6 +19,7 @@ const STOP_TONE: Record<StoppedReason, string> = {
   constraint_block: "amber",
   budget_exhausted: "rose",
   needs_user_input: "amber",
+  post_mfa_continue: "sky",
   user_canceled: "slate",
   error: "rose",
   dry_run_preview: "slate",
@@ -41,7 +43,8 @@ function StopIcon({ reason, tone }: { reason: StoppedReason; tone: string }) {
   }`;
   if (reason === "review_screen_reached") return <ShieldCheck size={16} className={cls} />;
   if (reason === "error" || reason === "budget_exhausted") return <XCircle size={16} className={cls} />;
-  if (reason === "needs_user_input" || reason === "constraint_block") return <AlertCircle size={16} className={cls} />;
+  if (reason === "needs_user_input" || reason === "constraint_block" || reason === "post_mfa_continue")
+    return <AlertCircle size={16} className={cls} />;
   if (reason === "user_canceled") return <Clock size={16} className={cls} />;
   return <CheckCircle size={16} className={cls} />;
 }

@@ -56,7 +56,13 @@ export default function RunPanel({
             type="button"
             onClick={() => void onRun()}
             disabled={runLoading}
-            title={bootstrapLoading ? "Waiting for initial API sync…" : undefined}
+            title={
+              bootstrapLoading
+                ? "Waiting for initial API sync…"
+                : result.stopped_because === "post_mfa_continue"
+                  ? "Starts a new Kernel browser session. After MFA, continue in the live view unless you intend to start over."
+                  : undefined
+            }
             className="cp-gradient rounded-md px-2.5 py-0.5 font-medium text-white shadow-sm hover:opacity-90 disabled:opacity-50"
           >
             {runLoading ? "Running…" : "Run browser"}

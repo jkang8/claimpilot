@@ -15,34 +15,52 @@ log = logging.getLogger(__name__)
 
 
 def benefitscal_accept_terms_typescript() -> str:
-    """If the Use Terms interstitial is shown, click **I ACCEPT**; otherwise no-op (dashboard-safe)."""
+    """If the Use Terms interstitial is shown, click **I ACCEPT**; otherwise no-op (dashboard-safe).
+
+    Polls for up to ~12s for the post-login chain to settle into either Terms or Dashboard
+    so we don't race the React-router redirect after MFA submit.
+    """
 
     return r"""
-await page.waitForTimeout(500);
-let title = '';
-try {
-  title = await page.title();
-} catch (_) {
-  title = '';
+const TERMS_TITLE = /use\s*terms/i;
+const TERMS_H1 = /(?:do\s+you\s+agree\s+with\s+our\s+terms|terms\s+of\s+use)/i;
+const DASHBOARD_TITLE = /dashboard\s*\|\s*benefitscal/i;
+const DASHBOARD_URL = /\/dashboard(\/|$|\?)/i;
+const APPLY_URL = /\/ApplyForBenefits\//i;
+
+async function snapshot() {
+  let title = '';
+  try { title = await page.title(); } catch (_) {}
+  let h1 = '';
+  try {
+    const h = page.locator('h1').first();
+    if ((await h.count()) > 0) {
+      h1 = (await h.innerText().catch(() => '')) || '';
+    }
+  } catch (_) {}
+  let url = '';
+  try { url = page.url(); } catch (_) {}
+  return { title, h1, url };
 }
-let h1 = '';
-try {
-  const h = page.locator('h1').first();
-  if ((await h.count()) > 0) {
-    h1 = (await h.innerText().catch(() => '')) || '';
-  }
-} catch (_) {
-  h1 = '';
+
+// Poll for the post-MFA chain to settle (Terms or Dashboard or already in apply flow).
+// BenefitsCal can take several seconds to swap routes after the OTP submit.
+let snap = await snapshot();
+const t0 = Date.now();
+while (Date.now() - t0 < 12000) {
+  if (TERMS_TITLE.test(snap.title) || TERMS_H1.test(snap.h1)) break;
+  if (DASHBOARD_TITLE.test(snap.title) || DASHBOARD_URL.test(snap.url)) break;
+  if (APPLY_URL.test(snap.url)) break;
+  await page.waitForTimeout(500);
+  snap = await snapshot();
 }
-// Narrow heuristics: real interstitial uses title "Use Terms | …" and/or the consent h1.
-// Avoid matching unrelated pages (e.g. dashboard) that only mention "terms" elsewhere.
-const t = title.toLowerCase();
+
 const looksTerms =
-  /use\s*terms/.test(t) ||
-  /\bdo\s+you\s+agree\s+with\s+our\s+terms\b/i.test(h1) ||
-  (/\bterms\s+of\s+use\b/i.test(h1) && /\bagree\b/i.test(h1));
+  TERMS_TITLE.test(snap.title) ||
+  /\bdo\s+you\s+agree\s+with\s+our\s+terms\b/i.test(snap.h1) ||
+  (/\bterms\s+of\s+use\b/i.test(snap.h1) && /\bagree\b/i.test(snap.h1));
 if (!looksTerms) {
-  return { ok: true, skipped: true, accepted: false, reason: 'not_terms_screen' };
+  return { ok: true, skipped: true, accepted: false, reason: 'not_terms_screen', url: snap.url };
 }
 const byRole = page.getByRole('button', { name: /I\s*ACCEPT/i });
 let btn = byRole.first();
@@ -57,11 +75,18 @@ try {
   await btn.scrollIntoViewIfNeeded().catch(() => {});
   await btn.click({ timeout: 12000 });
 } catch (e) {
-  // Optional gate: never fail the outer loop — operator or CUA can continue.
   return { ok: true, skipped: true, accepted: false, reason: 'click_failed', err: String(e) };
 }
-await page.waitForTimeout(1500);
-return { ok: true, skipped: false, accepted: true };
+// Wait for the post-Terms route to actually settle (dashboard or apply flow), so the
+// next gate (dashboard) doesn't race the SPA redirect.
+const t1 = Date.now();
+while (Date.now() - t1 < 10000) {
+  const s = await snapshot();
+  if (DASHBOARD_TITLE.test(s.title) || DASHBOARD_URL.test(s.url)) break;
+  if (APPLY_URL.test(s.url)) break;
+  await page.waitForTimeout(400);
+}
+return { ok: true, skipped: false, accepted: true, url: page.url() };
 """
 
 

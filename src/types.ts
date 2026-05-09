@@ -121,6 +121,7 @@ export type StoppedReason =
   | "constraint_block"
   | "budget_exhausted"
   | "needs_user_input"
+  | "post_mfa_continue"
   | "user_canceled"
   | "error"
   | "dry_run_preview"

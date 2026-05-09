@@ -21,6 +21,7 @@ const SILENT_REASONS: StoppedReason[] = [
   "simulated_browser",
   "streaming_live",
   "user_canceled",
+  "post_mfa_continue",
 ];
 
 function buildRunStopMessage(run: RunResult): string | null {
@@ -249,6 +250,21 @@ export default function App() {
         bootstrapLoading,
       });
 
+      if (phase === "post_mfa_handoff") {
+        setChat((c) => [
+          ...c,
+          {
+            id: `chat_a_${Date.now().toString(36)}`,
+            role: "assistant",
+            content:
+              "This run already submitted your MFA code into the **same** Kernel browser. " +
+              "Continue in the **live view** only. **Run browser** or sending chat here starts a **new** automation run (new session), which looks like the browser “restarting.”",
+            ts: new Date().toISOString(),
+          },
+        ]);
+        return;
+      }
+
       if (phase !== "two_factor_required") {
         void fireRun({ user_answers: { user_reply: trimmed } });
         return;
@@ -285,21 +301,23 @@ export default function App() {
       setChatSending(true);
       try {
         const res = await postSessionMfa(sid, digits);
+        const detail =
+          res.detail ||
+          "Verification code submitted. Check the live view for the next portal screen.";
         setRun((prev) => ({
           ...prev,
           questions_for_user: [],
+          stopped_because: "post_mfa_continue",
           stopped_detail:
-            res.detail ||
-            "Verification code submitted. Check the live view for the next portal screen.",
+            detail +
+            " Same Kernel session — use the live view; Run browser starts over with a new session.",
         }));
         setChat((c) => [
           ...c,
           {
             id: `chat_a_${Date.now().toString(36)}`,
             role: "assistant",
-            content:
-              res.detail ||
-              "Code submitted in the browser. The portal should continue. The Kernel session was closed after submit.",
+            content: detail,
             ts: new Date().toISOString(),
           },
         ]);

@@ -47,38 +47,78 @@ def benefitscal_dashboard_apply_typescript(
 
     apply_url_lit = json.dumps(apply_url)
     return rf"""
-await page.waitForTimeout(500);
-let title = '';
-try {{
-  title = await page.title();
-}} catch (_) {{
-  title = '';
+const DASHBOARD_TITLE = /dashboard\s*\|\s*benefitscal/i;
+const DASHBOARD_URL = /\/dashboard(\/|$|\?)/i;
+const APPLY_URL_RX = /\/ApplyForBenefits\//i;
+const APPLY_URL = {apply_url_lit};
+
+async function snapshot() {{
+  let title = '';
+  try {{ title = await page.title(); }} catch (_) {{}}
+  let h1 = '';
+  try {{
+    const h = page.locator('h1').first();
+    if ((await h.count()) > 0) {{
+      h1 = (await h.innerText().catch(() => '')) || '';
+    }}
+  }} catch (_) {{}}
+  let url = '';
+  try {{ url = page.url(); }} catch (_) {{}}
+  return {{ title, h1, url }};
 }}
-let h1 = '';
-try {{
-  const h = page.locator('h1').first();
-  if ((await h.count()) > 0) {{
-    h1 = (await h.innerText().catch(() => '')) || '';
+
+// If we're already in the apply flow, no work to do.
+{{
+  const s0 = await snapshot();
+  if (APPLY_URL_RX.test(s0.url)) {{
+    return {{
+      ok: true, skipped: true, clicked: false, navigated: true,
+      via: 'already_in_apply', final_url: s0.url,
+    }};
   }}
-}} catch (_) {{
-  h1 = '';
 }}
-// Narrow heuristics: dashboard title is "Dashboard | BenefitsCal …" and hero h1 is
-// "Welcome, <name>". Either signal alone is enough; require at least one to avoid
-// false positives on other authenticated pages.
-const t = title.toLowerCase();
-const startUrl = page.url();
+
+// Poll for the dashboard to actually render its todo cards. After Terms accept the
+// SPA can take several seconds before <h1>Welcome, …</h1> + the cards are present.
+let snap = await snapshot();
+const tWait = Date.now();
+const haveDashboardCard = async () => {{
+  try {{
+    const finishH = page.getByRole('heading', {{ name: /finish\s+your\s+application/i }}).first();
+    if ((await finishH.count()) > 0) return true;
+    const applyH = page.getByRole('heading', {{ name: /^\s*apply for benefits\s*$/i }}).first();
+    if ((await applyH.count()) > 0) return true;
+  }} catch (_) {{}}
+  return false;
+}};
+while (Date.now() - tWait < 12000) {{
+  const looks =
+    DASHBOARD_TITLE.test(snap.title) ||
+    /^\s*welcome,\s+\S/i.test(snap.h1.trim()) ||
+    DASHBOARD_URL.test(snap.url);
+  if (looks && (await haveDashboardCard())) break;
+  if (APPLY_URL_RX.test(snap.url)) break;
+  await page.waitForTimeout(500);
+  snap = await snapshot();
+}}
+
+if (APPLY_URL_RX.test(snap.url)) {{
+  return {{
+    ok: true, skipped: true, clicked: false, navigated: true,
+    via: 'already_in_apply', final_url: snap.url,
+  }};
+}}
+
 const looksDashboard =
-  /dashboard\s*\|\s*benefitscal/.test(t) ||
-  /^\s*welcome,\s+\S/i.test(h1.trim()) ||
-  /\/dashboard(\/|$|\?)/i.test(startUrl);
+  DASHBOARD_TITLE.test(snap.title) ||
+  /^\s*welcome,\s+\S/i.test(snap.h1.trim()) ||
+  DASHBOARD_URL.test(snap.url);
 if (!looksDashboard) {{
   return {{
     ok: true, skipped: true, clicked: false, navigated: false,
-    via: 'not_dashboard', final_url: startUrl,
+    via: 'not_dashboard', final_url: snap.url,
   }};
 }}
-const APPLY_URL = {apply_url_lit};
 const offDashboard = (u) => {{
   const s = String(u || '');
   return s && !/\/dashboard(\/|$|\?)/i.test(s);
@@ -147,22 +187,40 @@ if ((await applyCard.count()) > 0) {{
 }} else {{
   clickErr = clickErr || 'no_apply_card';
 }}
-// Still on dashboard — drive directly to the apply URL so
-// the demo lands on the application experience deterministically.
-try {{
-  await page.goto(APPLY_URL, {{ waitUntil: 'domcontentloaded', timeout: 20000 }});
-}} catch (e) {{
+// Still on dashboard — drive directly to the apply URL so the demo lands on the
+// application experience deterministically. Try a couple of waitUntil strategies
+// because BenefitsCal occasionally hangs on full ``load``.
+let gotoErr = '';
+let gotoOk = false;
+for (const wu of ['domcontentloaded', 'load']) {{
+  try {{
+    await page.goto(APPLY_URL, {{ waitUntil: wu, timeout: 20000 }});
+    gotoOk = true;
+    break;
+  }} catch (e) {{
+    gotoErr = String(e);
+  }}
+}}
+if (!gotoOk) {{
   return {{
     ok: true, skipped: true, clicked: clicked, navigated: false,
     via: 'goto_failed', final_url: page.url(),
-    err: String(e), click_err: clickErr || null,
+    err: gotoErr, click_err: clickErr || null,
   }};
 }}
-await page.waitForTimeout(1500);
-finalUrl = page.url();
+// Wait until the URL actually reflects the apply landing (BenefitsCal sometimes
+// loads ``/Public/login`` first if it lost session); accept either Apply or login
+// fallthrough as "navigated", let Northstar handle anything else.
+const tGoto = Date.now();
+let landedUrl = page.url();
+while (Date.now() - tGoto < 8000) {{
+  landedUrl = page.url();
+  if (APPLY_URL_RX.test(landedUrl) || !DASHBOARD_URL.test(landedUrl)) break;
+  await page.waitForTimeout(400);
+}}
 return {{
   ok: true, skipped: false, clicked: clicked, navigated: true,
-  via: 'goto_fallback', final_url: finalUrl, click_err: clickErr || null,
+  via: 'goto_fallback', final_url: landedUrl, click_err: clickErr || null,
 }};
 """
 

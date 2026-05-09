@@ -48,3 +48,13 @@ def test_dashboard_typescript_accepts_custom_apply_url_for_overrides() -> None:
     assert custom in src
     # Default constant should not also leak in when an override is supplied.
     assert APPLY_FOR_BENEFITS_URL not in src
+
+
+def test_dashboard_typescript_polls_for_render_and_handles_already_in_apply() -> None:
+    src = benefitscal_dashboard_apply_typescript()
+    # Polls for the dashboard render so we don't race the post-MFA SPA redirect.
+    assert "snapshot" in src and "haveDashboardCard" in src
+    # Detects when we're already on /ApplyForBenefits/* (no work to do).
+    assert "already_in_apply" in src
+    # Goto fallback retries with a second waitUntil strategy if the first hangs.
+    assert "domcontentloaded" in src and "'load'" in src

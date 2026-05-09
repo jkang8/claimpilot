@@ -156,7 +156,9 @@ def _try_kernel_benefitscal_dashboard_gate(port: object, emit: Callable[[str], N
     via = str(out.get("via") or "")
     final_url = str(out.get("final_url") or "")[:200]
     if out.get("navigated"):
-        if via == "goto_fallback":
+        if via == "already_in_apply":
+            emit(f"dashboard: BenefitsCal already in apply flow ({final_url})")
+        elif via == "goto_fallback":
             emit(
                 "dashboard: BenefitsCal click did not navigate — forced goto into "
                 f"Apply for Benefits flow ({final_url})"

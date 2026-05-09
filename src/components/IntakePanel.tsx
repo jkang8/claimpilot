@@ -170,7 +170,9 @@ export default function IntakePanel({
     ? "Agent is running…"
     : phase === "two_factor_required"
       ? "Paste the 6-digit email code…"
-      : "Ask a follow-up or answer questions above…";
+      : phase === "post_mfa_handoff"
+        ? "Live view only — chat won’t resume this session…"
+        : "Ask a follow-up or answer questions above…";
 
   return (
     <aside className="flex min-h-0 flex-col border-r border-[var(--glass-1-border)] bg-white/20 dark:bg-slate-950/20">
